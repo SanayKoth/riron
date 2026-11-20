@@ -14,8 +14,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "snapshot": "tsx src/cli/snapshot.ts"
+    "test": "pnpm run test:main && pnpm run test:timing",
+    "test:main": "vitest run --exclude test/hook/forwarder.test.ts --exclude test/watch/integration.test.ts",
+    "test:timing": "vitest run --no-file-parallelism test/hook/forwarder.test.ts test/watch/integration.test.ts",
+    "snapshot": "tsx src/cli/snapshot.ts",
+    "watch": "tsx src/cli/watch.ts",
+    "hooks-config": "tsx src/cli/hooks-config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

@@ -46,12 +46,20 @@ export interface GitResult {
   exitCode: number;
 }
 
-function buildEnv(indexFile: string | undefined): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+/** Builds the environment for a git child process. Exported for tests. */
+export function buildGitEnv(
+  indexFile?: string,
+  base: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
   for (const name of INHERITED_GIT_VARS) delete env[name];
   env.GIT_OPTIONAL_LOCKS = '0'; // read-only commands must not refresh/lock the real index
   env.GIT_TERMINAL_PROMPT = '0';
-  env.LC_ALL = 'C'; // untranslated messages, so callers can recognise specific errors
+  // Untranslated messages, so callers can recognise specific errors. GNU gettext honours
+  // LANGUAGE over LC_ALL in some setups, so it must not be inherited.
+  env.LC_ALL = 'C';
+  env.LANG = 'C';
+  delete env.LANGUAGE;
   if (indexFile !== undefined) env.GIT_INDEX_FILE = indexFile;
   return env;
 }
@@ -66,7 +74,7 @@ export function runGit(args: readonly string[], options: RunGitOptions): Promise
       fullArgs,
       {
         cwd: options.cwd,
-        env: buildEnv(options.indexFile),
+        env: buildGitEnv(options.indexFile),
         timeout: options.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER_BYTES,
         encoding: 'utf8',

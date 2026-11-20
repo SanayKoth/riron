@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.ts'],
     testTimeout: 60_000,
+    // Worker startup is slow on small machines; too many at once makes it time out.
+    maxWorkers: 4,
     // Keep tests independent of the developer's global/system git config.
     env: {
       GIT_CONFIG_GLOBAL: devNull,
