@@ -28,7 +28,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 |---|------|--------|-------|
 | 1 | Repo scaffold and snapshot module | Done: verified, committed 7b1f512, pushed to origin/main | 24 tests pass. Manual check done 2026-11-18 (see below) |
 | 2 | Hook receiver and settle detector | Done: verified, committed (approved 2026-11-19); accepted with limitations | docs/tasks/task-02.md. See "Task 2 review" below |
-| 3 | Run harness | Next | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
+| 3 | Run harness | Done: verified, committed (approved 2026-11-27); accepted with limitations | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
 | 4 | Probe format v0 (HTTP) and differential runner | Planned | Noise cancelling via two reference runs |
 | 5 | Evaluation corpus v0 | Planned | Two planted-bug Node apps, clean changes, scoring script |
 | 6 | Delegation spike | Planned | Resume a Claude Code session from outside; which login it uses |
@@ -81,10 +81,34 @@ Revision (test reliability), reviewed 2026-11-18:
 - Typecheck: 1 of 4 runs was SIGKILLed (crash report `tsc-2026-11-18-221859.ips`, "Code Signature Invalid"); the other 3 were clean with no type errors.
 - Classification: **accepted with limitations.** The limitation is the environmental native-binary kills below, not Task 2 code.
 
+## Task 3 review (2026-11-19)
+
+Subagent (Sonnet) reported 169 tests (120 main + 49 timing), no dependencies. My own checks:
+
+- Diff: `package.json` (scripts only: `run`, test group lists), `src/index.ts` (one export). Everything else new: `src/run/{recipe,env,workspace,process,log-buffer,harness,reaper,index}.ts`, `src/cli/run.ts`, 8 test files in `test/run/`, `test/helpers/run.ts`. Lockfile unchanged.
+- Read every source file and the harness, integration and reaper tests. Tests assert real behaviour: fetched bodies, env contents, exit codes and signals, pids dead, ports free, run dirs gone, repo fingerprint unchanged.
+- Hard-rule greps clean: no shell, `exec(`, `execSync` or `spawnSync`; child processes only via `execFile`/`spawn` with argv (`/bin/cp`, `/bin/ps`); no git outside `run.ts`; writes only inside `<home>/runs/<runId>`.
+- Deviations accepted: `ownerPid` in run.json (stops a second engine reaping the first one's live runs); strict recipe validation (unknown fields rejected); fakes never override Riron's own env keys; `removeRunWorkspace(home, runDir)`; extra CLI tests.
+- Test runs: run 1 had 165/165 executed tests pass but one Vitest worker timed out starting (`test/watch/integration.test.ts`, a Task 2 file), and both typechecks were SIGKILLed. Run 2: typecheck 2/2 clean, 169/169.
+- Root cause of the flakiness found: the Mac is out of memory and nearly out of disk (swap 7.4 of 8 GB used, about 60 MB RAM free, 4.4 GB disk free, 7 days uptime). The tsc crash reports say "Taskgated Invalid Signature", i.e. macOS failing the signature check at launch under that pressure. Not a Riron bug. Steps for Sanay: restart, free disk, move VS Code into /Applications (it runs translocated).
+
+Manual checks on a real Express 4 app (`~/riron-playground-express`, `npm run dev` = `node --watch`, real `.env` with a fake-live Stripe key, `.env.example` with STRIPE_KEY and DATABASE_URL):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `run --once` with a guessed recipe | Pass: recipe `npm run dev` guessed from package-lock.json; ready in 684 ms; "tree kill left nothing behind"; run dir removed |
+| 2 | Long-running, probed from outside, then Ctrl-C | Pass: STRIPE_KEY was the fake, real `.env` value absent, HOME in the run dir, no env value pointing into the real home except PATH. POST changed only the run copy's seed file. All 3 processes (npm, node --watch, server) in Riron's group; all dead within 1 s of Ctrl-C; port free; run dir removed |
+| 3 | Engine killed with SIGKILL, then started again | Pass: orphaned app (3 processes) still running after the engine died; next start printed "reaped stale run" and the group is gone |
+| 4 | Project untouched | Pass: git status, refs, worktrees, `.git/index` hash and every file hash identical before and after |
+
+Known limitations carried forward: an absolute symlink inside `node_modules` (e.g. `npm link`) still points into the user's real files; a tiny pgid-reuse window right after an app exits; `ps`-polled memory limit can overshoot by up to 1 s of growth; macOS only.
+- Classification: **accepted with limitations.**
+
 ## Follow-ups
 
 - **Native binaries killed by macOS:** 7 crash reports on 2026-11-18 (`tsc` and `esbuild`), all "SIGKILL (Code Signature Invalid)", though the signatures verify. Affects `pnpm typecheck` and anything run through tsx (the `watch`, `snapshot` and `hooks-config` CLIs). Next step before Task 3: try a fresh reinstall (`pnpm install --force`) and see whether the kills stop. If not, options are TypeScript 5.x (plain JS) and running CLIs via Node type stripping instead of tsx; both are dependency or architecture changes, so ask Sanay.
   - 2026-11-19: ran `pnpm install --force` (no package changes, 43 reused). After that: typecheck 6/6 clean, no new tsc/esbuild crash reports; full suite 80/80 once; `test:main` 66/66 three more times. One `pnpm test` run before those stopped after 4 of 8 files with no error output kept, and I couldn't reproduce it. Likely memory pressure (8 GB, 2.8M pageouts, about 9 s worker startup, 90% of test time is TS transform). Watching it; if it recurs, capture the log and consider Vitest `isolate: false`.
+  - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.
 
 ## Decisions log
 
@@ -110,3 +134,12 @@ Revision (test reliability), reviewed 2026-11-18:
 
 - Weekly hours (to turn the 20 to 25 week plan into dates).
 - Monthly model spending cap during development.
+
+## Task 3 decisions (2026-11-19, my calls; Sanay can override)
+
+- macOS only for Milestone 1 (the plan's "the OS you use daily"). macOS-specific code kept in small functions.
+- Apps never run inside an export. Each run gets an APFS clone copy under `~/.riron/runs/<runId>`, deleted afterwards. Clone copies are instant and use almost no disk (disk is 98% full, about 9 GB free).
+- No dependency installs yet: the user's `node_modules` is cloned into the run copy, read-only from the project. Running installs means running agent-written install scripts, which is a security decision for a later task. A lockfile or package.json dependency change gives a `deps-mismatch` warning.
+- Environment built from an allowlist (PATH plus fixed values, a run-local HOME and TMPDIR, fakes from `.env.example`), never by stripping `process.env`. `.env` is never read.
+- Memory limit enforced by polling process-tree RSS with `ps` (macOS has no cgroups), plus `--max-old-space-size`. Defaults: 2 GB, 60 s start, 10 min max run.
+- Every run prints "not sandboxed; only run projects you trust" (security model: no sandbox claims until the OS layer exists).
