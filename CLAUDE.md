@@ -1,8 +1,18 @@
 # Riron: notes for Claude Code
-- Product name: Riron. Companion character: Rin. Use "Riron" in product-facing text and code names.
-- Monorepo: pnpm workspaces. Engine code lives in packages/engine (TypeScript, Node 22+, ESM).
-- The engine must never modify the user's project: no edits to their files, git index, branches, refs or worktrees. It only reads, and it writes inside Riron-owned folders.
-- Git is driven through the git CLI with execFile (never a shell string), never through a JS git library.
+
+## Names
+- Product: Riron. Companion character: Rin. Use "Riron" in product-facing text and code names, and "Rin" for the character.
+
+## Repo
+- pnpm workspace monorepo. Engine code lives in packages/engine (TypeScript, Node 24 LTS, ESM). Tests use Vitest.
+- The product plan is in docs/riron-plan.md. Read only the sections relevant to your task. If the plan and a task prompt disagree, follow the task prompt and mention the conflict.
+
+## Hard rules
+- Riron must never modify the user's project: no edits to their files, git index, branches, refs or worktrees. It only reads, and writes inside Riron-owned folders (~/.riron, overridable with RIRON_HOME).
+- Git is driven through the git CLI with execFile and an argument array (never a shell string), never through a JS git library. Git calls run with LC_ALL=C and with split-index, fsmonitor and sparse-checkout disabled.
+- Snapshots are exported immediately after capture. The export is the durable copy; a tree ID alone is never stored for later use.
+- The Claude Code Stop hook must only notify and exit 0 immediately. Never block, never print to stdout. SubagentStop never triggers an inspection.
+- The model never writes expected values or shell commands. Probes are JSON data run by the harness.
+- Never claim more safety than is built. A git worktree or folder copy is not a sandbox.
 - Every feature ships with Vitest tests. Tests that need git create throwaway repos in temp directories.
-- Do not add dependencies without saying why in your report.
-- Do not commit or push; the developer reviews, commits and pushes.
+- No new dependencies without stating why. Never commit or push without the developer's approval.

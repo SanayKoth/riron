@@ -1,8 +1,6 @@
 # Riron: Product, Method and Build Plan
 
-Nov 14, 2026 · Sanay Kothalkar
-
-> Transcribed from "Riron Product, Method and Build Plan.pdf" (35 pages) on 2026-11-18. Images in the PDF (mascot sheet, architecture diagram, pipeline diagram, roadmap) are described in text where they appear. Decisions made after this plan (for example plain-folder snapshots with no temporary commit or worktree) are recorded in docs/pm-status.md and override the text here.
+Nov 14, 2026 · @Sanay Kothalkar
 
 Riron is a free desktop app whose companion, Rin, catches the mistakes AI coding agents make, hands each one back to the agent, and checks that the fix actually works. This plan locks the product, the catching method, the stack and the KPIs before development starts.
 
@@ -11,7 +9,7 @@ Riron is a free desktop app whose companion, Rin, catches the mistakes AI coding
 Every row below is decided unless marked open. Later sections give the reasoning.
 
 | Area | Decision |
-|---|---|
+| --- | --- |
 | Goal | 100,000 downloads within 24 months of launch. Free, no revenue target |
 | Character | Rin, Riron's companion: a white pixel blob with a floating halo and a checkered pixel motif |
 | First agent | Claude Code. Cursor is the second integration, after launch |
@@ -25,12 +23,13 @@ Every row below is decided unless marked open. Later sections give the reasoning
 | Oracle rule | The model never writes expected values. A trusted reference version of the app, runtime signals and existing tests decide what is correct |
 | When inspection runs | After the agent stops and the files settle. Every result is tied to the exact snapshot it tested |
 | Language support | Built to extend to any language through stack adapters. Milestone 1 supports Node/TypeScript web apps only; Python follows before beta |
-| Models | Bring your own key or a local model, behind one provider-agnostic gateway |
-| Delegation | Resume the agent's own session in headless mode. Copy-to-clipboard is the fallback |
-| Data | Local-first. Only the code slice for a model call leaves the machine, to the provider the user chose |
+| Models | Hosted by default through a Riron relay with a free weekly allowance; a local model or the user's own key for unlimited use; one provider-agnostic gateway |
+| Delegation | The user's own Claude Code picks up accepted findings, through a local tool Riron provides or as context on the next prompt. Riron never runs Claude Code on the user's behalf. Copy-to-clipboard is the fallback |
+| Data | Local-first. Only code excerpts for AI inspections leave the machine, to the relay or to the provider the user chose |
 | Reference version | The last clean snapshot. It is held while a confirmed finding is open, so a broken version never becomes trusted |
 | Trust model | Three isolation layers: source, process and operating system. Runtime checks run only in projects the user marks as trusted |
 | First milestone | A headless core verification prototype, proven on Node/TypeScript web apps and judged by 3 to 5 testers before the desktop app is built |
+| Accounts | None at launch. An anonymous install token covers the AI allowance; accounts come later with a web dashboard |
 
 ## Vision, goal and principles
 
@@ -65,14 +64,14 @@ The product has four surfaces: the companion on screen, the inbox it opens, the 
 - **Identity, from the mascot sheet:** a soft white pixel blob, a floating halo, the checkered pixel motif on its side, subtle sparkles, a five-tone grayscale palette, and the line "a quiet little blob in a busy digital world."
 - **The halo is the notification channel.** A steady glow means unread findings, a slow pulse means inspecting, and no glow means all clear. This keeps Rin quiet without hiding what matters.
 
-*[Image: the mascot sheet. Expressions: idle, thinking, reading, sleeping, curious, happy, confused, on fire, exploding. Animations: walking, bobbing, idle motion, looking around, stretching. Details: signature pixel motif, floating halo, subtle sparkles, minimal palette, and the tagline "a quiet little blob in a busy digital world."]*
+&#91;image: Mochi\_ Little Coding Companion.png\]
 
 ### Character system
 
 Each expression and animation on the sheet maps to one product state, so the blob always tells the truth about what the engine is doing.
 
 | From the sheet | Product state | Shown when |
-|---|---|---|
+| --- | --- | --- |
 | Idle, idle motion, bobbing, looking around | Watching | Nothing pending; the agent is working or idle. Idle variations rotate every 20 to 60 seconds |
 | Stretching | Settling | The agent stopped and Rin is waiting for files to go quiet |
 | Reading (glasses) | Inspecting | Checks and probes are running |
@@ -102,7 +101,7 @@ Each expression and animation on the sheet maps to one product state, so the blo
 Hovering over Rin opens a compact inbox of at most five findings, ranked by severity, then confidence, then recency.
 
 | Part of a finding | Example |
-|---|---|
+| --- | --- |
 | Label | Confirmed regression |
 | Title | Password reset page crashes on submit |
 | What happened | Submitting the form returns a server error since the agent's last change |
@@ -157,7 +156,7 @@ Other outcomes: the fix still fails (the finding reopens with the new evidence),
 
 Three processes run on the user's machine: the Rust shell, the companion window, and the TypeScript engine, which does all the inspecting. The engine is separate so it keeps working if a window crashes, and so the evaluation harness can run it with no UI.
 
-*[Diagram: "Everything runs locally; only a code slice reaches the model provider." On the user's machine: Tauri shell · Rust (windows, tray, updater; starts and restarts the engine); Companion · TypeScript (blob, halo and inbox, drawn in the shell's webview); Inspection engine · TypeScript on Node (hooks server, settle and snapshot, the catching pipeline and the gate; delegation and verification, model gateway with budgets; listens on 127.0.0.1 with a per-install token); Project memory (SQLite file, findings and probes); Dashboard (React on localhost, stats and recap card); Checks run on copies, never your folder (previous version twice and new version, each in its own worktree; browser probes, OSV-Scanner, Semgrep, Gitleaks). Outside: Claude Code (Stop hooks come in; fixes go out through its resumed session) and Model provider (your key, or local; code slice only).]*
+&#91;embedded content: architecture · shell, companion, engine, copies under test\]
 
 The companion and dashboard talk to the engine over a local WebSocket. Claude Code reaches the engine through its hooks, and the engine reaches Claude Code by resuming the agent's session.
 
@@ -166,7 +165,7 @@ The companion and dashboard talk to the engine over a local WebSocket. Claude Co
 The app uses two languages: Rust for the thin native shell, and TypeScript for everything else. Rust does not draw the UI; Tauri's Rust core owns the windows, and the blob and inbox are drawn with web technology inside them. This replaces the earlier Electron suggestion, because a companion that runs all day must stay light.
 
 | Part | Built with | Why | Rejected alternative |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Desktop shell: windows, tray, autostart, updates, launching the engine | Rust, Tauri 2 | Small always-on footprint, native transparent always-on-top windows, built-in sidecar and updater support | Electron, which ships a full browser and is heavier for an all-day app |
 | Companion window: blob and inbox | TypeScript, React, HTML canvas for sprites | Sprite animation and rich inbox layout are easiest in web tech; same language as the dashboard | Native Rust UI toolkits, which are weaker for sprite animation and rich text |
 | Inspection engine | TypeScript on Node, bundled as a sidecar binary | Separate process, so it survives UI crashes and runs headless in tests; Playwright and model SDKs are first-class in Node | A Rust engine: faster, but no official Playwright and slower to iterate on prompts |
@@ -197,12 +196,12 @@ The method is intent-targeted differential probing with an independent gate. The
 
 1. **The model never writes expected values.** It proposes scenarios and inputs only. Studies of model-written assertions found them right roughly half the time or less, so they cannot be the judge.
 2. **Correctness comes from a ranked list of oracles,** strongest first:
-    1. Build, start and crash signals: the build fails, the app will not start, a page throws, a request returns a server error.
-    2. Existing tests compared with their last known-good result.
-    3. The trusted reference version of the app (see Reference policy), run on the same probe.
-    4. The agent's own claims, turned into probes.
-    5. The vision note.
-    6. Model judgment alone, which can only ever produce a suspected finding.
+   1. Build, start and crash signals: the build fails, the app will not start, a page throws, a request returns a server error.
+   2. Existing tests compared with their last known-good result.
+   3. The trusted reference version of the app (see Reference policy), run on the same probe.
+   4. The agent's own claims, turned into probes.
+   5. The vision note.
+   6. Model judgment alone, which can only ever produce a suspected finding.
 3. **Differential, with noise cancelled.** Each probe runs on the new version and on the trusted reference. The reference also runs twice, and anything that differs between those two runs (timestamps, random IDs, ordering) is treated as noise and ignored. This is the technique Twitter's Diffy used for service regression testing.
 4. **An independent gate.** It confirms the regression, not just the symptom. A separate checker, with no access to the generator's reasoning, re-runs the probe on both versions in fresh copies: the reference must pass and the new version must fail, after noise filtering, on repeated runs. Repeats start at two and are tuned with the evaluation harness.
 5. **Probes are data, not code.** The model fills in a strict JSON format (an HTTP request, a command with arguments, or browser steps using visible labels). The harness runs them. The model never writes shell commands, which keeps it safe, language-independent and far less flaky.
@@ -214,7 +213,7 @@ All checks, including security scans, run only on settled code. Half-written cod
 
 - **Trigger:** Claude Code's Stop hook, which fires when the main agent finishes its turn, posts to the engine on localhost. SubagentStop is ignored, because a finished subagent does not mean the turn is over. The hook only notifies and returns at once. It must never block, because a blocking Stop hook makes Claude keep working.
 - **Settle:** wait for about 15 quiet seconds with no file changes. If the user sends the agent a new prompt in the meantime, the pending run is cancelled.
-- **Snapshot:** record the full working tree as a git tree through a temporary index. It includes untracked files and leaves out ignored ones such as node_modules and .env. The tree ID identifies the snapshot. Git cannot check out a bare tree, so the tree is wrapped in a temporary commit and checked out into a Riron-owned folder. The user's branch, index, refs and working files are never changed; Riron only adds git objects, plus a worktree registration it removes after each run if worktrees are used. This was confirmed in a scratch repository on Nov 15.
+- **Snapshot:** record the full working tree as a git tree through a temporary index. It includes untracked files and leaves out ignored ones such as node\_modules and .env. The tree ID identifies the snapshot. Git cannot check out a bare tree, so the tree is wrapped in a temporary commit and checked out into a Riron-owned folder. The user's branch, index, refs and working files are never changed; Riron only adds git objects, plus a worktree registration it removes after each run if worktrees are used. This was confirmed in a scratch repository on Nov 15.
 - **Stale results are thrown away.** If the files change while checks run, the result is shown only if its tree ID still matches the code; otherwise it is discarded and the new state is queued.
 - **One run per project at a time.** A newer settle replaces any queued run.
 - **One exception:** secret scanning runs on every write, because a leaked key is urgent. It interrupts only when the secret sits in a file git would commit.
@@ -224,7 +223,7 @@ All checks, including security scans, run only on settled code. Half-written cod
 Riron says exactly what each result establishes, and never claims an app is bug-free.
 
 | Evidence | What it establishes |
-|---|---|
+| --- | --- |
 | Deterministic check | A specific build, test or scanner passed or failed on this snapshot |
 | Differential probe | The new version behaves differently from the trusted reference on this input |
 | Gate confirmation | That difference repeats in fresh copies: the reference passes, the new version fails |
@@ -252,12 +251,12 @@ No dismissal is treated as evidence that behaviour is correct. The five-turn lim
 
 Every agent turn flows through the same stages. Cheap deterministic stages run first and decide whether the expensive ones run at all.
 
-*[Diagram: "Only findings the gate reproduces twice reach the inbox." Agent stops → Settle and snapshot → Triage by risk → (medium or high risk) Fast checks and scanners → Intent and probes · AI → Differential run (old twice, new) → Compare, cancel noise → Judge · AI → Reproduces twice? Yes → Inbox: confirmed → (Accept) Agent fixes → Verify: rerun the repro → passes → Verified fixed, probe saved; still failing → reopens with new evidence. No → Suspected, dashboard only. Low risk goes from triage to secret scan only.]*
+&#91;embedded content: catching pipeline · one agent turn\]
 
 Fast-check failures, such as a broken build or a newly failing test, skip the probe stages and go straight to the gate.
 
 | Stage | What happens | AI? |
-|---|---|---|
+| --- | --- | --- |
 | 0. Settle and snapshot | Wait for quiet files, record the tree ID, check it out into a worktree | No |
 | 1. Triage | Score risk from what changed: skip docs and formatting, flag runtime code, routes, data models, auth and dependency changes | No |
 | 2. Fast checks | Install from cache, build, typecheck, lint, tests related to the change, OSV-Scanner, Semgrep, Gitleaks. Compare each result with the trusted reference's cached result | No |
@@ -269,7 +268,7 @@ Fast-check failures, such as a broken build or a newly failing test, skip the pr
 | 8. Judge | For differences that remain, decide whether the agent's intent explains them (an intended change) or not | Yes |
 | 9. Gate | In fresh copies, re-run the probe on both versions: the reference must pass and the new version must fail, repeatedly. A separate checker confirms the scenario is realistic | Partly |
 | 10. Rank and cap | Merge duplicates, rank by severity and confidence, show at most five | No |
-| 11. Delegate | On Accept, send the finding, evidence, reproduction steps, the code slice and the check that must pass to the agent's session | No |
+| 11. Delegate | On Accept, package the finding, evidence, reproduction steps, the code slice and the check that must pass, and make it available to the user's Claude Code through a local tool or as next-prompt context | No |
 | 12. Verify | After the agent's next turn settles, re-run the exact reproduction plus the regression corpus | No |
 | 13. Promote | Save the confirmed probe to the project's regression corpus | No |
 
@@ -301,7 +300,7 @@ Real edge cases come from a fixed catalogue the model chooses from, aimed by the
 For each turn, the probe writer picks the categories that match the claims and risks. The harness requires a mix, so probes do not all test the happy path.
 
 | Category | Example probes |
-|---|---|
+| --- | --- |
 | Boundaries | 0, 1, the maximum length, negative numbers, the last day of a range |
 | Empty and missing | An empty form, a missing field, an empty list, a null value |
 | Size | 10,000-character text, a large upload, enough items to force pagination |
@@ -328,7 +327,7 @@ For each turn, the probe writer picks the categories that match the claims and r
 Adding a language means adding a stack adapter, which is mostly a data file. Adapters extend which projects Riron can build and run; they do not make Riron understand every language automatically. An adapter lists how to detect the stack, install, build, typecheck, run tests, run related tests, start the app, tell when it is ready, find routes, and reset seed data.
 
 | Tier | What runs | Languages |
-|---|---|---|
+| --- | --- | --- |
 | Tier 0 | Build, tests and scanners compared with the baseline | Any language with an adapter |
 | Tier 1 | Differential probing over HTTP, the command line or a browser | Any app that runs as a process |
 | Tier 2 (after launch) | Native property-based and mutation tests for library code | Per language, best for common ones |
@@ -338,20 +337,47 @@ Milestone 1 supports Node/TypeScript web apps only (npm, pnpm, yarn), so the met
 ### Models
 
 | Role | Model class | Why |
-|---|---|---|
+| --- | --- | --- |
 | Triage, file summaries, intent | Small and cheap | High volume, simple judgments |
 | Probe writing, difference judging | Stronger | These decide finding quality |
 | Gate checker | A different model, or at least a fresh context with none of the writer's reasoning | Avoids the same mistake confirming itself |
 | Private mode | A local model | Code never leaves the machine; lower quality. An unsupported advanced setting at launch |
 
-Users bring their own key. There is a monthly cap and a per-turn cap; when the cap is reached, Riron keeps running the deterministic stages only. At DeepSeek V4-Flash's listed price of $0.14 per million input tokens and $0.28 per million output tokens, one 40,000-token prompt with a 4,000-token answer costs under a cent, so a full turn should cost a few cents at most. Real costs must be measured in Phase 1.
+Riron's AI is hosted by default, so the app needs no key and no account. Hosted calls go through a small Riron-run server, the relay. Riron cannot use the user's Claude subscription for its own AI work: Anthropic does not permit third-party products to route requests through Free, Pro or Max plan credentials. So every model call is paid by the relay or by the user's own key, or runs locally.
+
+### The free version
+
+| Layer | What it includes | Limit |
+| --- | --- | --- |
+| Deterministic checks | Builds, typecheck, tests compared with the reference, scanners, start and crash checks, probes generated from routes, pages and CLI commands, and regression replays | Unlimited |
+| Hosted AI inspections | Intent, AI-written probes, difference judging and plain-language summaries, through the relay on the cheapest model that passes the harness | A weekly allowance per install (starting value: 50 a week, tuned with beta data) |
+| Unlimited AI | A local model (Macs with 24 GB or more recommended) or the user's own API key | None |
+
+When the allowance runs out, Rin says so and keeps running the deterministic checks.
+
+### Cost control
+
+- **A monthly ceiling on the total hosted bill,** set in the relay (starting value: $50, to confirm). When it's reached, hosted AI pauses for everyone until the next month, and deterministic checks continue.
+- **Per-install weekly allowance and per-IP rate limits.**
+- **The relay holds the prompt templates.** The app sends only structured data (the diff excerpt, the claims), so the relay can't be used as a free general-purpose chatbot.
+- **AI is spent only where it pays off:** on high-risk turns, with one combined call per inspection where possible. Confirmed probes replay later with no model.
+- **Expected cost:** roughly half a cent to a cent per AI inspection on a cheap model. This is an estimate to measure in Phase 1. At $50 a month, that's about 5,000 to 10,000 AI inspections in total.
+- **Model choice:** the harness compares DeepSeek, gpt-oss-120b and a Qwen model. Development uses free tiers that don't train on inputs. Unofficial "free GPT" proxies are never used.
+
+### Accounts
+
+There are no accounts at launch. Each install gets an anonymous token from the relay on first launch, used only for the allowance and rate limits. Accounts arrive later, with a web dashboard, settings sync or a paid tier.
+
+### How Riron reads your code
+
+Riron runs on the Mac and reads the project folder directly. There are no uploads and no GitHub access. The user picks the folder at first run, and macOS asks once if it's in Desktop, Documents or Downloads. The project must be a git repository. Only excerpts of changed code leave the Mac, and only for AI inspections.
 
 ## Finding states and severity
 
 Only verified fixes count toward the headline number. Suspected findings live in the dashboard and reach the inbox only when nothing confirmed is waiting.
 
 | Label | Meaning | Counts as a catch | Blob |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Confirmed | The gate confirmed, in fresh copies, that the reference passes and the new version fails | Not yet | On fire, or exploding if critical |
 | Suspected | A model judgment, or a difference the gate could not reproduce | No | Curious |
 | Could not verify | A check could not run, such as missing credentials or an app that will not start | No | Confused |
@@ -360,7 +386,7 @@ Only verified fixes count toward the headline number. Suspected findings live in
 | Dismissed | The user tapped Not a problem; the reason is logged and the signature muted | No | None |
 
 | Severity | Examples |
-|---|---|
+| --- | --- |
 | Critical | A secret in a file git will commit, data loss, a confirmed security hole such as one user reading another's records |
 | High | The build is broken, the app will not start, a core flow crashes, a previously passing test now fails |
 | Medium | An edge-case input causes a server error in a secondary flow |
@@ -373,7 +399,7 @@ The KPI that matters most is confirmed-finding precision, because trust drives r
 ### Engine quality
 
 | KPI | Definition | Beta target | Launch target |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Confirmed precision | Share of confirmed findings judged valid, from the evaluation corpus and a monthly manual review of real findings. Not the same as acceptance | 85% or more | 90% or more |
 | Suspected precision | The same, for suspected findings | 50% or more | 60% or more |
 | False-alarm rate | Share of shown findings dismissed as "false alarm". "Intended" and "not now" are excluded | 15% or less | 10% or less |
@@ -389,7 +415,7 @@ The KPI that matters most is confirmed-finding precision, because trust drives r
 ### Product
 
 | KPI | Definition | Beta target | Launch target |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Activation | Share of installs that finish setup and see a first inspection result in the first session | 50% or more | 60% or more |
 | Time to first result | Median minutes from install to the first deterministic inspection result, with no AI key needed | 10 or less | 5 or less |
 | Early catch rate | Share of active users with a verified catch in their first 7 days | 30% or more | 40% or more |
@@ -403,7 +429,7 @@ The KPI that matters most is confirmed-finding precision, because trust drives r
 ### Performance and cost
 
 | KPI | Definition | Beta target | Launch target |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Idle memory | Shell plus engine, with no probe running | 250 MB or less | 200 MB or less |
 | Idle CPU | Average while watching | 2% or less | 1% or less |
 | Fast-check latency | Median seconds from settle to fast-check result, small project | 90 or less | 60 or less |
@@ -430,7 +456,7 @@ Every seeded bug is tagged by severity, category, app layer and probe type, so r
 Riron reads source code and runs apps an agent just changed, so trust is a feature. It separates three layers of isolation and claims only what each one actually delivers.
 
 | Layer | What it does | What it does not do | Status |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Source isolation | Snapshots in a Riron-owned folder; the user's folder, branch and index are never changed | Stop running code from reaching the rest of the machine | Milestone 1 |
 | Process isolation | Stripped environment with fake values, time and memory limits, the whole process tree killed after each run, random ports, browser locked to localhost | Stop code from reading files the user's account can read, or from making network calls | Milestone 1 |
 | Operating-system sandbox | Restricts file and network access at the OS level | Depends on the OS and its sandbox tools | Chosen after the OS decision. Until it exists, runtime checks run only in trusted projects, with the boundary stated plainly |
@@ -440,7 +466,7 @@ Riron reads source code and runs apps an agent just changed, so trust is a featu
 - **Install guard:** when the agent adds or changes dependencies, Riron runs OSV-Scanner first and asks before installing, or installs with install scripts disabled where the package manager supports it.
 - **Local server:** the engine listens on 127.0.0.1 only, on a random port, and every request (hooks and UI) must carry a per-install token. It rejects requests from web pages, so a malicious site cannot poke it.
 - **What leaves the machine:** model calls can carry code slices, file summaries, agent messages, the vision note and past findings, after secret redaction. Every request is logged in the dashboard with the files it included, and an optional setting asks before each send. Private mode uses a local model.
-- **Logins:** bring-your-own-key means a model provider's API key. It does not give access to the user's Claude subscription. The delegation login path is tested separately in Spike E.
+- **Logins:** Riron never uses the user's Claude subscription, for AI or for delegation, because Anthropic does not permit third-party products to route requests through Free, Pro or Max credentials. Bring-your-own-key means a model provider's API key.
 - **Never read:** `.env` files, key files, and anything Gitleaks flags.
 - **Prompt injection:** code, comments and agent messages are treated as data. Because the model can only fill in probe data, an injected instruction cannot make it run commands.
 - **Delegation:** the user sees the exact prompt before it goes to the agent. Nothing is sent automatically in the MVP.
@@ -452,7 +478,7 @@ Riron reads source code and runs apps an agent just changed, so trust is a featu
 The MVP proves the core loop on one agent, one operating system and two stacks. Everything else waits until after launch.
 
 | Area | In the MVP | Deliberately later |
-|---|---|---|
+| --- | --- | --- |
 | Agents | Claude Code | Cursor first, then Codex and others |
 | Operating system | The one you use daily | The other two |
 | Stacks | Node/TypeScript web apps. Python and a custom adapter before beta if on schedule | Go, Rust, Java and Kotlin, Ruby, PHP, .NET |
@@ -461,25 +487,14 @@ The MVP proves the core loop on one agent, one operating system and two stacks. 
 | Inbox | Up to 5 ranked findings with Send, Not a problem, Snooze, Details | Filters, search, snooze rules |
 | Character | All states in the character table plus the missing assets | Skins, alternate characters, unlockables |
 | Dashboard | Today, findings, project memory, stats, recap card, settings | Cloud sync, public share links |
-| Models | Bring your own key. A local model as an unsupported advanced setting | Hosted inference |
+| Models | Hosted relay with a weekly free allowance and a monthly ceiling. Own key, and a local model as an advanced setting | A paid tier with unlimited hosted AI |
 | Autonomy | Always asks before sending to the agent | Automatic delegation of routine, reversible fixes |
 
 ## Build plan
 
 Build the engine before the blob: accuracy and the hand-off decide whether this works, and the character is the easy part. The plan runs 20 to 25 weeks at roughly full-time effort, to be re-estimated once weekly hours are set, with four gates that can stop or redirect it.
 
-*[Roadmap: "Four gates can stop the build before launch."]*
-
-| Phase | Name | Length | Contents | Gate after |
-|---|---|---|---|---|
-| 0 | Spikes and foundations | 2 weeks | Window, hooks, snapshot, one differential probe, resume | |
-| 1 | Engine core | 4 to 6 weeks | Settle, adapters, fast checks, HTTP and CLI probes, noise | Probes find bugs: 40% planted-bug recall |
-| 2 | Browser probes and gate | 3 weeks | Playwright step format, independent gate, ranking | Trust: 85% confirmed precision |
-| 3 | Companion | 2 to 3 weeks | Tauri window, sprites, halo states, inbox | |
-| 4 | Delegation and verification | 2 to 3 weeks | Resume, clipboard fallback, verify, promote probes | The loop: end to end; first clip |
-| 5 | Dashboard and first run | 2 weeks | Today, findings, memory, recap card, onboarding | |
-| 6 | Polish and private beta | 3 to 4 weeks | Signed installers, 10 to 20 testers, launch clips | Private beta: 4 in 10 very disappointed |
-| 7 | Launch | 2 weeks | Two-week campaign with the content bank ready | |
+&#91;embedded content: roadmap · 8 phases, 4 gates\]
 
 A missed gate means fixing that stage before building the next, not pushing on. The thresholds come from the KPI tables.
 
@@ -488,9 +503,9 @@ A missed gate means fixing that stage before building the next, not pushing on. 
 The central claim is proven headless before any interface polish.
 
 | Milestone | Phases | Done when |
-|---|---|---|
+| --- | --- | --- |
 | 1. Core verification prototype | 0 to 2 | On Node/TypeScript web apps, the engine hears a real Claude Code turn, snapshots it safely, starts both versions, runs AI-written probes, confirms a planted regression through the gate, re-verifies after a fix, and prints the evidence from a command line. Three to five testers judge the findings useful |
-| 2. Usable desktop product | 3 to 5 | The companion, inbox, delegation, dashboard and first run work end to end on real projects |
+| 2. Usable desktop product | 3 to 5 | The companion, inbox, delegation, dashboard and first run work end to end on real projects, and the AI relay with its allowance and budget ceiling is live |
 | 3. Beta and launch | 6 to 7 | Beta KPIs met, then the launch campaign |
 
 ### Milestone 1 tasks
@@ -498,13 +513,13 @@ The central claim is proven headless before any interface polish.
 Each row is one Claude Code task. Status moves through Planned, Next, In progress, Implemented (code written), Tested (automated tests pass) and Verified (you checked it yourself).
 
 | # | Task | What it proves | Status |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | 1 | Repo scaffold and snapshot module | Snapshots are exact and never change the user's git state (Spike C) | Tested; awaiting manual check |
 | 2 | Hook receiver and settle detector | Riron hears the right event and waits for quiet files (Spike B) | Next |
 | 3 | Run harness | A Node app starts from a recipe, readiness is detected, limits apply, the process tree is killed | Planned |
 | 4 | Probe format v0 and differential runner | HTTP probes run on both versions with noise cancelled (Spike D) | Planned |
 | 5 | Evaluation corpus v0 | Two planted-bug Node apps plus clean changes, with a scoring script | Planned |
-| 6 | Delegation spike | A Claude Code session can be resumed from outside, and with which login (Spike E) | Planned |
+| 6 | Delegation spike | Claude Code picks up an accepted finding through a local tool or next-prompt context, with Riron never using the user's login (Spike E) | Planned |
 | 7 | Fast checks and reference cache | Build, typecheck, related tests and scanners compared with the reference | Planned |
 | 8 | Model gateway, intent and probe writing | AI-written probes within budgets | Planned |
 | 9 | Browser probes | Playwright steps with the pinned browser | Planned |
@@ -515,21 +530,21 @@ Each row is one Claude Code task. Status moves through Planned, Next, In progres
 
 One monorepo with pnpm workspaces:
 
-```
+```text
 riron/
   apps/
-    shell/           Rust, Tauri: windows, tray, autostart, updater, engine supervisor
-    companion/       TypeScript, React: blob canvas, halo, inbox
-    dashboard/       TypeScript, React: served by the engine on localhost
+    shell/          Rust, Tauri: windows, tray, autostart, updater, engine supervisor
+    companion/      TypeScript, React: blob canvas, halo, inbox
+    dashboard/      TypeScript, React: served by the engine on localhost
   packages/
-    engine/          TypeScript, Node: hooks server, settle, snapshot, pipeline, store
-    probe-dsl/       JSON schemas and runners for HTTP, CLI and browser probes
-    adapters/        Stack adapter data files (node, python, custom)
-    llm-gateway/     Provider-agnostic model calls, budgets, caching
-    shared/          Finding schema, event types, severity rubric
-  evals/             Planted-bug apps, clean changes, real bugs, recorded sessions
-  assets/sprites/    Sprite sheets and JSON atlases
-  docs/              This plan, decisions, the probe format spec
+    engine/         TypeScript, Node: hooks server, settle, snapshot, pipeline, store
+    probe-dsl/      JSON schemas and runners for HTTP, CLI and browser probes
+    adapters/       Stack adapter data files (node, python, custom)
+    llm-gateway/    Provider-agnostic model calls, budgets, caching
+    shared/         Finding schema, event types, severity rubric
+  evals/            Planted-bug apps, clean changes, real bugs, recorded sessions
+  assets/sprites/   Sprite sheets and JSON atlases
+  docs/             This plan, decisions, the probe format spec
 ```
 
 ### The first two weeks
@@ -541,7 +556,7 @@ Five spikes, each a day or two, prove the risky plumbing before real code is wri
 - [ ] Spike B: Claude Code's Stop and UserPromptSubmit hooks posting to a localhost server and returning immediately, confirming that Stop fires only when the main turn ends
 - [ ] Spike C: a snapshot through a temporary git index and a temporary commit, confirming your own git state is untouched across staged, unstaged, untracked and ignored files, branch switches, detached HEAD, rebases, submodules, symlinks, and cleanup after an interrupted run
 - [ ] Spike D: one sample app started as old and new versions on two ports, three hand-written JSON probes, results compared with noise removed
-- [ ] Spike E: `claude --resume <session-id> -p` sending a prompt from outside while Claude Code is open, and confirming which login it uses
+- [ ] Spike E: `claude --resume <session-id> -p` is replaced: test the compliant hand-off instead. A local tool Riron provides that Claude Code calls to fetch an accepted finding, and the finding added as context to the user's next prompt, with Riron never running Claude Code itself
 - [ ] Write the finding schema and the probe JSON schema
 - [ ] Build the first two planted-bug apps for the evaluation corpus
 - [ ] Start redrawing the mascot sheet as a consistent sprite set
@@ -553,12 +568,12 @@ If Spike E shows that resume cannot use the user's own login, delegation launche
 The two risks that can sink the project are noisy findings and apps that will not start automatically. Both are measured from Phase 1, not discovered in beta.
 
 | Risk | Why it matters | Mitigation |
-|---|---|---|
+| --- | --- | --- |
 | Noisy or wrong findings | A companion that cries wolf gets muted, then uninstalled | Model never writes expected values, noise cancellation, the gate, confirmed-precision KPI blocking releases |
 | Apps that will not start automatically | No start, no probes | Adapters, a one-time confirmed start recipe, fake environment values, honest "could not verify" |
 | Vague agent intent | Probes aim poorly; one reproduction study saw success fall from 45.5% to 31.4% on vague issues | Edge-case catalogue gives coverage even when intent is thin; the vision note fills gaps |
 | First run on a project | Differential checks only catch changes, not bugs that already existed | Say so plainly; fast checks and runtime signals still catch existing crashes |
-| Delegation depends on Claude Code behaviour | Resume and login rules could change | Spike E early, clipboard fallback, thin integration layer |
+| Delegation depends on Claude Code behaviour | Resume and login rules could change | Spike E early; delegation uses only first-party paths (a local tool Claude Code calls, or next-prompt context); clipboard fallback |
 | Agent vendors build their own checking | The gap Riron fills could shrink | Ship fast; lean on independent verification and cross-agent support later |
 | Cross-platform window quirks | Transparency and webviews differ by OS | Spike A, one OS for the MVP, test the blob on each OS before adding it |
 | Model cost on a free tool | A viral spike could create bills | Bring your own key, per-turn and monthly caps, deterministic fallback |
@@ -599,7 +614,7 @@ The first four block Phase 0. The rest can wait until the gate named beside them
 
 - [ ] Operating system for the MVP (also decides the sandbox options)
 - [ ] Weekly hour budget and review dates (re-estimates the schedule)
-- [ ] Monthly spending cap for your own model use
+- [ ] Monthly ceiling for hosted AI across all users (starting value $50), plus your own development spend
 - [ ] Delegation login path, settled by Spike E
 - [ ] Worktree or plain-folder snapshots, settled in Task 1 by checking whether common test runners need git
 - [ ] Gate repeat count and settle wait, tuned with the harness (Phase 1)
@@ -616,26 +631,24 @@ The first four block Phase 0. The rest can wait until the gate named beside them
 
 ## Sources
 
-- Mutation-Guided LLM-based Test Generation at Meta
-- Just-in-Time Catching Test Generation at Meta
-- Agentic Property-Based Testing: Finding Bugs Across the Python Ecosystem
-- SWT-Bench: Testing and Validating Real-World Bug-Fixes with Code Agents
-- AssertFlip: Reproducing Bugs via Inversion of LLM-Generated Passing Tests
-- Multi-SWT-Bench: A Multilingual Benchmark for Reproduction Test Generation
-- Auditing Feedback-Driven Evolution in LLM Test Generation under the Oracle Problem
-- Understanding LLM-Driven Test Oracle Generation
-- AnyPoC: Universal Proof-of-Concept Test Generation
-- Diffy: Testing services without writing tests (Twitter)
-- Diffy repository (archived)
-- Claude Code hooks reference
-- Claude Code headless mode
-- Claude Code sessions
-- How Claude Code stop hooks work (Stop versus SubagentStop)
-- Tauri 2 configuration reference
-- Tauri 2 window options (transparency and the App Store)
-- Playwright browsers
-- OSV-Scanner supported languages and lockfiles
-- Semgrep supported languages
-- DeepSeek model lineup and pricing
-
-*(The PDF's source list is hyperlinked; link targets were not preserved in the export used for this snapshot.)*
+- [Mutation-Guided LLM-based Test Generation at Meta](https://arxiv.org/abs/2501.12862)
+- [Just-in-Time Catching Test Generation at Meta](https://arxiv.org/pdf/2601.22832)
+- [Agentic Property-Based Testing: Finding Bugs Across the Python Ecosystem](https://arxiv.org/abs/2510.09907)
+- [SWT-Bench: Testing and Validating Real-World Bug-Fixes with Code Agents](https://arxiv.org/abs/2406.12952)
+- [AssertFlip: Reproducing Bugs via Inversion of LLM-Generated Passing Tests](https://arxiv.org/abs/2507.17542)
+- [Multi-SWT-Bench: A Multilingual Benchmark for Reproduction Test Generation](https://arxiv.org/html/2609.34752)
+- [Auditing Feedback-Driven Evolution in LLM Test Generation under the Oracle Problem](https://arxiv.org/abs/2608.19626)
+- [Understanding LLM-Driven Test Oracle Generation](https://arxiv.org/html/2601.05542v1)
+- [AnyPoC: Universal Proof-of-Concept Test Generation](https://arxiv.org/pdf/2604.11950)
+- [Diffy: Testing services without writing tests (Twitter)](https://blog.x.com/engineering/en_us/a/2015/diffy-testing-services-without-writing-tests)
+- [Diffy repository (archived)](https://github.com/twitter-archive/diffy)
+- [Claude Code hooks reference](https://code.claude.com/docs/en/hooks)
+- [Claude Code headless mode](https://code.claude.com/docs/en/headless)
+- [Claude Code sessions](https://code.claude.com/docs/en/sessions)
+- [How Claude Code stop hooks work (Stop versus SubagentStop)](https://amitkoth.com/claude-code-stop-hooks)
+- [Tauri 2 configuration reference](https://v2.tauri.app/reference/config/)
+- [Tauri 2 window options (transparency and the App Store)](https://deploy-preview-3424--tauri-v2.netlify.app/reference/javascript/core/tauri-apps/namespaces/window/interfaces/windowoptions)
+- [Playwright browsers](https://playwright.dev/docs/browsers)
+- [OSV-Scanner supported languages and lockfiles](https://google.github.io/osv-scanner/supported-languages-and-lockfiles)
+- [Semgrep supported languages](https://docs.semgrep.dev/supported-languages)
+- [DeepSeek model lineup and pricing](https://platform.teamai.com/blog/large-language-models-llms/understanding-the-different-deepseek-models/)
