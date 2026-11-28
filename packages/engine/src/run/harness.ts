@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { buildRunEnv } from './env.js';
 import { LogBuffer } from './log-buffer.js';
-import { TreeTracker, killTree, listProcesses } from './process.js';
+import { TreeTracker, killTree, listListeningPorts, listProcesses } from './process.js';
 import { resolveRecipe, validateRecipe } from './recipe.js';
 import type { Recipe, ResolvedRecipe } from './recipe.js';
 import { writeRunRecord } from './reaper.js';
@@ -20,7 +20,8 @@ export type StartStatus =
   | 'memory-limit'
   | 'time-limit'
   | 'deps-missing'
-  | 'spawn-error';
+  | 'spawn-error'
+  | 'could-not-verify';
 
 export interface StartResult {
   status: StartStatus;
@@ -35,6 +36,10 @@ export interface StartResult {
   /** For `exited`. */
   exitCode?: number | null;
   signal?: string | null;
+  /** Why a run failed or could not be verified, in words for the developer. */
+  reason?: string;
+  /** TCP ports the app's process tree listened on when this result was produced. */
+  listeningPorts: number[];
 }
 
 export type EndReason =
@@ -78,6 +83,9 @@ export interface StartAppOptions {
 }
 
 const HTTP_POLL_MS = 250;
+const LOG_POLL_MS = 500;
+/** How long the tree may listen only on other ports before the run counts as unverifiable. */
+const FOREIGN_PORT_MS = 3000;
 const HTTP_REQUEST_TIMEOUT_MS = 2000;
 const MEMORY_POLL_MS = 1000;
 const LOG_FLUSH_MS = 1000;
@@ -123,7 +131,7 @@ function failedResult(
   logTail: string,
   warnings: string[],
 ): StartResult {
-  return { status, port, runId, logTail, warnings, startMs: Math.round(performance.now() - startedAt) };
+  return { status, port, runId, logTail, warnings, startMs: Math.round(performance.now() - startedAt), listeningPorts: [] };
 }
 
 function endedHandle(result: StartResult, reason: EndReason, workspace?: RunWorkspace): AppHandle {
@@ -146,12 +154,32 @@ function endedHandle(result: StartResult, reason: EndReason, workspace?: RunWork
  */
 export async function startApp(options: StartAppOptions): Promise<AppHandle> {
   const first = await startAttempt(options);
-  if (first.result.status === 'exited' && /EADDRINUSE/.test(first.result.logTail) && options.signal?.aborted !== true) {
-    const second = await startAttempt(options);
-    second.result.warnings.push('the first start failed with EADDRINUSE; retried once on another port');
-    return second;
-  }
-  return first;
+  if (first.result.status !== 'exited' || !/EADDRINUSE/.test(first.result.logTail)) return first;
+  if (markIgnoredPort(first)) return first;
+  if (options.signal?.aborted === true) return first;
+  const second = await startAttempt(options);
+  second.result.warnings.push('the first start failed with EADDRINUSE; retried once on another port');
+  if (second.result.status === 'exited' && /EADDRINUSE/.test(second.result.logTail)) markIgnoredPort(second);
+  return second;
+}
+
+/** The port named in an `EADDRINUSE ... :<port>` message, or null if the log gives none. */
+function addressInUsePort(text: string): number | null {
+  const match = /EADDRINUSE[^\n]*?:(\d+)/.exec(text);
+  return match === null ? null : Number(match[1]);
+}
+
+/**
+ * An EADDRINUSE for a port other than the assigned one means the app ignores $PORT. Marks the
+ * result `could-not-verify` and returns true; retrying would hit the same port again.
+ */
+function markIgnoredPort(handle: AppHandle): boolean {
+  const { result } = handle;
+  const inUse = addressInUsePort(result.logTail);
+  if (inUse === null || inUse === result.port) return false;
+  result.status = 'could-not-verify';
+  result.reason = `port ${inUse} is already in use (another copy of the app, or your own dev server), and the app ignores $PORT`;
+  return true;
 }
 
 async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
@@ -240,10 +268,7 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   // ---- output capture and log readiness ----
   const logRegex = recipe.ready.kind === 'log' ? new RegExp(recipe.ready.pattern) : null;
   let combined = '';
-  let logReady: () => void = () => undefined;
-  const logReadyPromise = new Promise<void>((resolveReady) => {
-    logReady = resolveReady;
-  });
+  let logMatched = false;
   let outputOpen = 2;
   let drained: () => void = () => undefined;
   const drainedPromise = new Promise<void>((resolveDrained) => {
@@ -252,9 +277,9 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   const onData = (chunk: Buffer): void => {
     log.append(chunk);
     logDirty = true;
-    if (logRegex !== null && combined.length < 2 * 1024 * 1024) {
+    if (logRegex !== null && !logMatched && combined.length < 2 * 1024 * 1024) {
       combined += chunk.toString('utf8');
-      if (logRegex.test(combined)) logReady();
+      if (logRegex.test(combined)) logMatched = true;
     }
   };
   for (const stream of [child.stdout, child.stderr]) {
@@ -340,24 +365,55 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   });
 
   // ---- readiness ----
+  // Ready needs two things: the ready condition (HTTP answer or log match) and the assigned
+  // port being listened on by a process of the app's own tree.
+  let listeningPorts: number[] = [];
+  let listenCheckError: string | null = null;
+  let conditionHeld = false;
+  let foreignSince: number | null = null;
+  let unverifiable: string | null = null;
+
+  const sampleListening = async (): Promise<void> => {
+    try {
+      const procs = await listProcesses();
+      tracker.observe(procs);
+      const owners = await listListeningPorts([...tracker.targets(procs)]);
+      listeningPorts = [...owners.keys()].sort((a, b) => a - b);
+      listenCheckError = null;
+    } catch (error) {
+      listenCheckError = (error as Error).message;
+    }
+  };
+  const foreignPortsReason = (ports: number[]): string =>
+    `the app listens on port${ports.length === 1 ? '' : 's'} ${ports.join(', ')}, not the assigned port ${port} ` +
+    `(it ignores $${recipe.portEnv}). Riron can't run two copies side by side, so this run can't be verified. ` +
+    `Make the start command use $${recipe.portEnv}, or set the port in the recipe.`;
+
   const stopPolling = new AbortController();
-  const readyPromise: Promise<void> =
-    recipe.ready.kind === 'log'
-      ? logReadyPromise
-      : (async () => {
-          const path = recipe.ready.kind === 'http' ? (recipe.ready.path ?? '/') : '/';
-          while (!stopPolling.signal.aborted) {
-            if (await probeHttp(port, path)) return;
-            await sleep(HTTP_POLL_MS);
-          }
-          await new Promise<void>(() => undefined); // aborted: never "ready"
-        })();
+  const readyPromise: Promise<'ready' | 'foreign-port'> = (async () => {
+    const httpPath = recipe.ready.kind === 'http' ? (recipe.ready.path ?? '/') : '/';
+    while (!stopPolling.signal.aborted) {
+      await sampleListening();
+      const listensOnAssigned = listeningPorts.includes(port);
+      conditionHeld = recipe.ready.kind === 'log' ? logMatched : await probeHttp(port, httpPath);
+      if (stopPolling.signal.aborted) break;
+      if (listensOnAssigned && conditionHeld) return 'ready';
+      if (!listensOnAssigned && listeningPorts.length > 0) {
+        foreignSince ??= Date.now();
+        if (Date.now() - foreignSince >= FOREIGN_PORT_MS) return 'foreign-port';
+      } else {
+        foreignSince = null;
+      }
+      await sleep(recipe.ready.kind === 'log' ? LOG_POLL_MS : HTTP_POLL_MS);
+    }
+    return new Promise<never>(() => undefined); // aborted: never "ready"
+  })();
   let startTimer: NodeJS.Timeout | undefined;
   const startTimeout = new Promise<'timeout'>((resolveTimeout) => {
     startTimer = setTimeout(() => resolveTimeout('timeout'), recipe.startTimeoutMs);
   });
   const outcome = await Promise.race([
-    readyPromise.then(() => 'ready' as const),
+    readyPromise,
     endSignal.then(() => 'ended' as const),
     startTimeout,
   ]);
@@ -376,6 +432,7 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   });
   const build = (status: StartStatus, extra: Partial<StartResult> = {}): StartResult => ({
     ...failedResult(status, runId, port, startedAt, log.tailText(), warnings),
+    listeningPorts: [...listeningPorts],
     ...extra,
   });
 
@@ -386,12 +443,23 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
     return handleFor(build('ready', { url: `http://127.0.0.1:${port}` }));
   }
 
-  if (outcome === 'timeout') await finish({ kind: 'start-timeout' });
+  let timeoutReason: string | undefined;
+  if (outcome === 'foreign-port') {
+    unverifiable = foreignPortsReason(listeningPorts);
+  } else if (outcome === 'timeout') {
+    if (listeningPorts.length > 0 && !listeningPorts.includes(port)) unverifiable = foreignPortsReason(listeningPorts);
+    else if (listenCheckError !== null) timeoutReason = `could not check which ports the app listens on: ${listenCheckError}`;
+    else if (conditionHeld) {
+      timeoutReason = `the app looked ready, but nothing in its process tree listens on the assigned port ${port}, so Riron can't confirm the run`;
+    }
+  }
+  if (outcome === 'timeout' || outcome === 'foreign-port') await finish({ kind: 'start-timeout' });
   else await ended;
   const reason = (endReason ?? { kind: 'stopped' }) as EndReason;
   switch (reason.kind) {
     case 'start-timeout':
-      return handleFor(build('start-timeout'));
+      if (unverifiable !== null) return handleFor(build('could-not-verify', { reason: unverifiable }));
+      return handleFor(build('start-timeout', timeoutReason === undefined ? {} : { reason: timeoutReason }));
     case 'memory-limit':
       return handleFor(build('memory-limit'));
     case 'time-limit':

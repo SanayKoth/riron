@@ -1,5 +1,7 @@
+import { createServer } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { TreeTracker, findTreePids, parsePsOutput } from '../../src/run/process.js';
+import { TreeTracker, findTreePids, listListeningPorts, parseLsofListening, parsePsOutput } from '../../src/run/process.js';
 import { LOG_CAP_BYTES, LOG_HEAD_BYTES, LogBuffer } from '../../src/run/log-buffer.js';
 
 const SAMPLE = `    1     0     1  11264
@@ -86,5 +88,49 @@ describe('LogBuffer', () => {
     const log = new LogBuffer();
     log.append(Buffer.from(Array.from({ length: 10 }, (_, i) => `line ${i}`).join('\n') + '\n'));
     expect(log.tailText(3)).toBe('line 7\nline 8\nline 9\n');
+  });
+});
+
+describe('parseLsofListening', () => {
+  const SAMPLE_LSOF = `p4242
+f20
+n*:3000
+f21
+n127.0.0.1:3001
+f22
+n[::1]:3001
+p4243
+f9
+n[::]:5173
+f10
+n*:3000
+`;
+
+  it('maps ports to owning pids for *, IPv4 and IPv6 addresses', () => {
+    const ports = parseLsofListening(SAMPLE_LSOF);
+    expect([...ports.keys()].sort((a, b) => a - b)).toEqual([3000, 3001, 5173]);
+    expect(ports.get(3000)).toEqual([4242, 4243]);
+    expect(ports.get(3001)).toEqual([4242]); // IPv4 and IPv6 listeners of one pid count once
+    expect(ports.get(5173)).toEqual([4243]);
+  });
+
+  it('returns nothing for empty output and ignores lines that do not fit', () => {
+    expect(parseLsofListening('').size).toBe(0);
+    expect(parseLsofListening('n*:3000\npabc\nn*:4000\np7\nnno-port-here\n').size).toBe(0);
+  });
+});
+
+describe('listListeningPorts', () => {
+  it('reports a port this process listens on, and nothing for an empty or silent set', async () => {
+    expect((await listListeningPorts([])).size).toBe(0);
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      expect((await listListeningPorts([process.pid])).get(port)).toEqual([process.pid]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    expect((await listListeningPorts([process.pid])).has(port)).toBe(false);
   });
 });

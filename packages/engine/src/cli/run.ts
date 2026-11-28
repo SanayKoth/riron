@@ -96,7 +96,12 @@ async function main(): Promise<number> {
   for (const warning of result.warnings) console.log(`warning: ${warning}`);
 
   if (result.status !== 'ready') {
-    console.log(`failed: ${result.status}${result.exitCode !== undefined ? ` (exit code ${result.exitCode}, signal ${result.signal})` : ''}`);
+    if (result.status === 'could-not-verify') {
+      console.log(`could not verify: ${result.reason ?? 'the app could not be checked'}`);
+    } else {
+      console.log(`failed: ${result.status}${result.exitCode !== undefined ? ` (exit code ${result.exitCode}, signal ${result.signal})` : ''}`);
+      if (result.reason !== undefined) console.log(`reason: ${result.reason}`);
+    }
     console.log(`last 40 log lines:\n${lastLines(result.logTail, 40)}`);
     return signalled ? 0 : 1;
   }

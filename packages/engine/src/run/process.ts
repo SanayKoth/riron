@@ -37,6 +37,49 @@ export async function listProcesses(): Promise<ProcInfo[]> {
   return parsePsOutput(await execFileText('/bin/ps', ['-A', '-o', 'pid=,ppid=,pgid=,rss=']));
 }
 
+/**
+ * Parses `lsof -F pn` output: `p<pid>` lines, each followed by `n<addr>:<port>` lines (the
+ * address may be `*`, `127.0.0.1`, `[::1]` and so on). Returns port -> owning pids.
+ */
+export function parseLsofListening(text: string): Map<number, number[]> {
+  const ports = new Map<number, number[]>();
+  let pid: number | null = null;
+  for (const line of text.split('\n')) {
+    if (line.startsWith('p')) {
+      const value = Number(line.slice(1));
+      pid = Number.isInteger(value) && value > 0 ? value : null;
+    } else if (line.startsWith('n') && pid !== null) {
+      const match = /:(\d+)$/.exec(line);
+      if (match === null) continue;
+      const port = Number(match[1]);
+      const owners = ports.get(port);
+      if (owners === undefined) ports.set(port, [pid]);
+      else if (!owners.includes(pid)) owners.push(pid);
+    }
+  }
+  return ports;
+}
+
+/** TCP ports that any of the pids is listening on: port -> owning pids. lsof exits 1 for "none". */
+export function listListeningPorts(pids: number[]): Promise<Map<number, number[]>> {
+  if (pids.length === 0) return Promise.resolve(new Map());
+  return new Promise((resolve, reject) => {
+    execFile(
+      '/usr/sbin/lsof',
+      ['-nP', '-a', '-iTCP', '-sTCP:LISTEN', '-p', pids.join(','), '-Fpn'],
+      { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        // Exit code 1 means nothing matched (or one pid had already gone); stdout is still valid.
+        if (error && error.code !== 1) {
+          reject(error);
+        } else {
+          resolve(parseLsofListening(stdout));
+        }
+      },
+    );
+  });
+}
+
 /** The command line of one pid, or null if it is not running. */
 export async function readProcessCommand(pid: number): Promise<string | null> {
   try {

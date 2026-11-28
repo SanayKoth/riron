@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { startApp } from '../../src/run/index.js';
+import { createServer } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pickFreePort, startApp } from '../../src/run/index.js';
 import type { Recipe } from '../../src/run/index.js';
 import { makeTempDir } from '../helpers/git.js';
 import { listFiles } from '../helpers/tree.js';
@@ -87,8 +88,11 @@ describe('startApp: readiness and environment', () => {
   it('becomes ready when the log pattern appears (and not before)', async () => {
     const server = `
       console.log('booting');
-      setTimeout(() => console.log('Server listening on port ' + process.env.PORT), 700);
-      setInterval(() => {}, 1000);`;
+      setTimeout(() => {
+        require('http').createServer((q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1', () => {
+          console.log('Server listening on port ' + process.env.PORT);
+        });
+      }, 700);`;
     const handle = await start(makeRunSetup({ serverJs: server }), {
       command: [process.execPath, 'server.js'],
       ready: { kind: 'log', pattern: 'listening on port \\d+' },
@@ -101,7 +105,9 @@ describe('startApp: readiness and environment', () => {
   });
 
   it('writes the capped log to <runDir>/app.log while the app runs', async () => {
-    const handle = await start(makeRunSetup({ serverJs: "console.log('hello log'); setInterval(() => {}, 1000);" }), {
+    const handle = await start(makeRunSetup({
+        serverJs: "require('http').createServer((q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1'); console.log('hello log');",
+      }), {
       command: [process.execPath, 'server.js'],
       ready: { kind: 'log', pattern: 'hello log' },
     });
@@ -241,17 +247,39 @@ describe('startApp: limits', () => {
   });
 
   it('counts the memory of the whole tree, not just the main process', async () => {
+    const pidsDir = makeTempDir('riron-pids-');
     const server = `
       ${MEMORY_HOG}
-      if (process.argv[2] === 'child') { setInterval(grow, 100); }
-      else {
+      const fs = require('fs'); const path = require('path');
+      if (process.argv[2] === 'child') {
+        fs.writeFileSync(path.join(process.env.PIDS_DIR, 'child'), String(process.pid));
+        setInterval(grow, 100);
+      } else {
         require('child_process').spawn(process.execPath, [__filename, 'child'], { stdio: 'ignore' });
         require('http').createServer((q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');
+        // The parent stays small and records the largest RSS it ever had.
+        let maxRss = 0;
+        setInterval(() => {
+          maxRss = Math.max(maxRss, process.memoryUsage().rss);
+          fs.writeFileSync(path.join(process.env.PIDS_DIR, 'parent-max-rss'), String(maxRss));
+        }, 50);
       }`;
-    const handle = await start(makeRunSetup({ serverJs: server }), { ...httpRecipe, memoryLimitMb: 200 });
+    const handle = await start(makeRunSetup({ serverJs: server }), { ...httpRecipe, memoryLimitMb: 200, env: { PIDS_DIR: pidsDir } });
     const end = await handle.ended;
     expect(end.reason.kind).toBe('memory-limit');
+    expect(end.reason.kind === 'memory-limit' && end.reason.rssMb).toBeGreaterThan(200);
     expect(end.leftoverPids).toEqual([]);
+
+    await waitFor(() => existsSync(join(pidsDir, 'child')), 5000, 'the child pid file');
+    const childPid = Number(readFileSync(join(pidsDir, 'child'), 'utf8'));
+    expect(childPid).not.toBe(handle.pid);
+    await waitUntilDead(childPid, 5000);
+    await waitUntilDead(handle.pid, 5000);
+
+    // The parent alone never came near the limit, so only counting the tree explains the kill.
+    const parentMaxRssMb = Number(readFileSync(join(pidsDir, 'parent-max-rss'), 'utf8')) / (1024 * 1024);
+    expect(parentMaxRssMb).toBeGreaterThan(0);
+    expect(parentMaxRssMb).toBeLessThan(200);
   });
 
   it('gives time-limit when maxRunMs passes before ready', async () => {
@@ -376,5 +404,143 @@ describe('startApp: the run copy', () => {
     expect(handle.result.status).toBe('ready');
     const cwd = await (await fetch(handle.result.url as string)).text();
     expect(cwd.endsWith(join(handle.runDir, 'app', 'apps/web'))).toBe(true);
+  });
+});
+
+/** An app that ignores $PORT and listens on a fixed port. Counts its starts in STATE_DIR/runs. */
+function hardCodedServer(port: number): string {
+  return `
+    const fs = require('fs'); const path = require('path');
+    if (process.env.STATE_DIR) fs.appendFileSync(path.join(process.env.STATE_DIR, 'runs'), 'x');
+    require('http').createServer((q, r) => r.end('hard-coded'))
+      .listen(${port}, '127.0.0.1', () => console.log('listening on ' + ${port}));`;
+}
+
+describe('startApp: the assigned port must be served by the app itself', () => {
+  it('gives could-not-verify (not a bare start-timeout) for an http app that ignores $PORT, and kills it', async () => {
+    const hardPort = await pickFreePort();
+    const handle = await start(makeRunSetup({ serverJs: hardCodedServer(hardPort) }), { ...httpRecipe, startTimeoutMs: 30_000 });
+    const { result } = handle;
+    expect(result.status).toBe('could-not-verify');
+    expect(result.startMs).toBeLessThan(10_000);
+    expect(result.reason).toContain(`the app listens on port ${hardPort}, not the assigned port ${result.port}`);
+    expect(result.reason).toContain('(it ignores $PORT)');
+    expect(result.listeningPorts).toEqual([hardPort]);
+    expect(result.url).toBeUndefined();
+    await waitUntilDead(handle.pid);
+    expect(await portIsFree(hardPort)).toBe(true);
+    expect(existsSync(handle.runDir)).toBe(false);
+  });
+
+  it('does not report ready for a log-ready app that ignores $PORT', async () => {
+    const hardPort = await pickFreePort();
+    const handle = await start(makeRunSetup({ serverJs: hardCodedServer(hardPort) }), {
+      command: [process.execPath, 'server.js'],
+      ready: { kind: 'log', pattern: 'listening on \\d+' },
+      startTimeoutMs: 30_000,
+    });
+    expect(handle.result.status).toBe('could-not-verify');
+    expect(handle.result.logTail).toContain(`listening on ${hardPort}`);
+    expect(handle.result.reason).toContain(`port ${hardPort}, not the assigned port ${handle.result.port}`);
+    await waitUntilDead(handle.pid);
+  });
+
+  it('gives could-not-verify when the start timeout passes while the app listens only on another port', async () => {
+    const hardPort = await pickFreePort();
+    const handle = await start(makeRunSetup({ serverJs: hardCodedServer(hardPort) }), { ...httpRecipe, startTimeoutMs: 1500 });
+    expect(handle.result.status).toBe('could-not-verify');
+    expect(handle.result.reason).toContain(`port ${hardPort}, not the assigned port`);
+    await waitUntilDead(handle.pid);
+  });
+
+  it('gives could-not-verify without a retry when the fixed port is already taken (EADDRINUSE, not the assigned port)', async () => {
+    const hardPort = await pickFreePort();
+    const stateDir = makeTempDir('riron-state-');
+    const holder = createServer();
+    await new Promise<void>((resolve) => holder.listen(hardPort, '127.0.0.1', resolve));
+    try {
+      const handle = await start(makeRunSetup({ serverJs: hardCodedServer(hardPort) }), { ...httpRecipe, env: { STATE_DIR: stateDir } });
+      expect(handle.result.status).toBe('could-not-verify');
+      expect(handle.result.reason).toBe(
+        `port ${hardPort} is already in use (another copy of the app, or your own dev server), and the app ignores $PORT`,
+      );
+      expect(handle.result.logTail).toContain('EADDRINUSE');
+      expect(readFileSync(join(stateDir, 'runs'), 'utf8')).toBe('x'); // started once, no retry
+      expect(handle.result.warnings.join('\n')).not.toMatch(/retried/);
+      expect(pidAlive(handle.pid)).toBe(false);
+      expect(existsSync(handle.runDir)).toBe(false);
+    } finally {
+      await new Promise((resolve) => holder.close(resolve));
+    }
+  });
+
+  it('is ready when the app listens on the assigned port and another one, and lists both', async () => {
+    const extraPort = await pickFreePort();
+    const server = `
+      const http = require('http');
+      http.createServer((q, r) => r.end('main')).listen(Number(process.env.PORT), '127.0.0.1');
+      http.createServer((q, r) => r.end('websocket stand-in')).listen(${extraPort}, '127.0.0.1');`;
+    const handle = await start(makeRunSetup({ serverJs: server }));
+    expect(handle.result.status).toBe('ready');
+    expect(handle.result.listeningPorts).toEqual([handle.result.port, extraPort].sort((a, b) => a - b));
+    expect(handle.result.reason).toBeUndefined();
+  });
+
+  it('lists the assigned port for an ordinary ready app', async () => {
+    const handle = await start(makeRunSetup());
+    expect(handle.result.status).toBe('ready');
+    expect(handle.result.listeningPorts).toEqual([handle.result.port]);
+  });
+
+  it('explains a start-timeout when the log says ready but nothing listens at all', async () => {
+    const handle = await start(makeRunSetup({ serverJs: "console.log('listening on 1'); setInterval(() => {}, 1000);" }), {
+      command: [process.execPath, 'server.js'],
+      ready: { kind: 'log', pattern: 'listening on \\d+' },
+      startTimeoutMs: 1500,
+    });
+    expect(handle.result.status).toBe('start-timeout');
+    expect(handle.result.reason).toMatch(/nothing in its process tree listens on the assigned port/);
+    expect(handle.result.listeningPorts).toEqual([]);
+  });
+});
+
+describe('startApp: inherited secrets never reach the app', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  async function fetchEnv(handle: Awaited<ReturnType<typeof start>>): Promise<Record<string, string>> {
+    expect(handle.result.status).toBe('ready');
+    return (await (await fetch(`${handle.result.url}/env`)).json()) as Record<string, string>;
+  }
+
+  it('strips secrets from the real process.env when no baseEnv is given', async () => {
+    vi.stubEnv('RIRON_TEST_SECRET', 'leak');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'leak-aws');
+    const handle = track(await startApp({ ...makeRunSetup(), recipe: httpRecipe })); // no baseEnv
+    const env = await fetchEnv(handle);
+    expect(Object.keys(env)).not.toContain('RIRON_TEST_SECRET');
+    expect(Object.keys(env)).not.toContain('AWS_SECRET_ACCESS_KEY');
+    expect(Object.values(env).some((value) => value.includes('leak'))).toBe(false);
+    expect(JSON.stringify(env)).not.toContain('leak');
+  });
+
+  it('gives the app exactly the allowlisted keys, the .env.example fakes and recipe.env', async () => {
+    vi.stubEnv('RIRON_TEST_SECRET', 'leak');
+    const setup = makeRunSetup({ exportFiles: { '.env.example': '# comment\nAPI_KEY=\nexport DB_URL=postgres://x\nPATH=/evil\n' } });
+    const handle = track(
+      await startApp({ ...setup, recipe: { ...httpRecipe, command: [process.execPath, 'server.js'], env: { MY_RECIPE_KEY: 'v' } } }),
+    );
+    const env = await fetchEnv(handle);
+    delete env.__CF_USER_TEXT_ENCODING; // macOS adds this to every process
+    const expected = [
+      ...'PATH HOME TMPDIR LANG TZ CI BROWSER FORCE_COLOR NO_UPDATE_NOTIFIER NEXT_TELEMETRY_DISABLED HOST NODE_OPTIONS PORT'.split(' '),
+      'API_KEY',
+      'DB_URL',
+      'MY_RECIPE_KEY',
+    ];
+    expect(Object.keys(env).sort()).toEqual(expected.sort());
+    expect(env.API_KEY).toBe('riron-fake-api_key');
+    expect(env.PATH).not.toBe('/evil');
   });
 });

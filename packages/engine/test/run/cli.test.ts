@@ -14,11 +14,11 @@ interface CliRun {
   signal: (name: NodeJS.Signals) => void;
 }
 
-function runCli(args: string[], home: string): CliRun {
+function runCli(args: string[], home: string, extraEnv: Record<string, string> = {}): CliRun {
   let output = '';
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli/run.ts', ...args], {
     cwd: engineDir,
-    env: { PATH: process.env.PATH, RIRON_HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: { PATH: process.env.PATH, RIRON_HOME: home, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
@@ -35,6 +35,7 @@ function makeProject(pidsDir: string) {
     repo,
     'server.js',
     `require('fs').writeFileSync(require('path').join(process.env.PIDS_DIR, 'server'), String(process.pid));
+     require('fs').writeFileSync(require('path').join(process.env.PIDS_DIR, 'env.json'), JSON.stringify(process.env));
      require('http').createServer((q, r) => r.end('cli fixture')).listen(Number(process.env.PORT), '127.0.0.1');`,
   );
   commitAll(repo, 'init');
@@ -62,6 +63,38 @@ describe('run CLI', () => {
     expect(out).toContain('tree kill left nothing behind');
     const pid = Number(readFileSync(join(pidsDir, 'server'), 'utf8'));
     expect(pidAlive(pid)).toBe(false);
+    expect(readdirSync(join(home, 'runs'))).toEqual([]);
+  }, 60_000);
+
+  it('--once: does not pass secrets from the CLI environment to the app', async () => {
+    const home = makeTempDir('riron-home-');
+    const pidsDir = makeTempDir('riron-pids-');
+    const { repo, recipeFile } = makeProject(pidsDir);
+
+    const cli = runCli([repo, '--recipe', recipeFile, '--once'], home, { RIRON_TEST_SECRET: 'leak' });
+    expect(await cli.exit).toBe(0);
+    const envText = readFileSync(join(pidsDir, 'env.json'), 'utf8');
+    const env = JSON.parse(envText) as Record<string, string>;
+    expect(Object.keys(env)).toContain('PORT'); // the file is the app's real environment
+    expect(Object.keys(env)).not.toContain('RIRON_TEST_SECRET');
+    expect(Object.values(env).some((value) => value.includes('leak'))).toBe(false);
+    expect(envText).not.toContain('leak');
+  }, 60_000);
+
+  it('--once: prints "could not verify" with the reason and exits 1 for an app that ignores $PORT', async () => {
+    const home = makeTempDir('riron-home-');
+    const { repo } = makeProject(makeTempDir('riron-pids-'));
+    const recipeFile = join(makeTempDir('riron-recipe-'), 'recipe.json');
+    writeFiles(dirname(recipeFile), {
+      'recipe.json': JSON.stringify({
+        command: [process.execPath, '-e', "require('net').createServer().listen(0, '127.0.0.1'); setInterval(() => {}, 1000)"],
+        ready: { kind: 'http' },
+        startTimeoutMs: 20_000,
+      }),
+    });
+    const cli = runCli([repo, '--recipe', recipeFile, '--once'], home);
+    expect(await cli.exit).toBe(1);
+    expect(cli.output()).toMatch(/could not verify: the app listens on port \d+, not the assigned port \d+ \(it ignores \$PORT\)/);
     expect(readdirSync(join(home, 'runs'))).toEqual([]);
   }, 60_000);
 

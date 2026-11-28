@@ -3,7 +3,7 @@ export type { Recipe, RecipeSuggestion, ResolvedRecipe } from './recipe.js';
 export { buildRunEnv, readEnvExampleKeys } from './env.js';
 export { DepsMissingError, prepareRunWorkspace, removeRunWorkspace } from './workspace.js';
 export type { RunWorkspace } from './workspace.js';
-export { TreeTracker, killTree, listProcesses, parsePsOutput } from './process.js';
+export { TreeTracker, killTree, listListeningPorts, listProcesses, parseLsofListening, parsePsOutput } from './process.js';
 export type { ProcInfo } from './process.js';
 export { pickFreePort, startApp } from './harness.js';
 export type { AppHandle, EndInfo, EndReason, StartAppOptions, StartResult, StartStatus } from './harness.js';
