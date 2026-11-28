@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-11-19. Read this first when picking up the project.
+Last updated: 2026-11-28. Read this first when picking up the project.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -27,16 +27,44 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | # | Task | Status | Notes |
 |---|------|--------|-------|
 | 1 | Repo scaffold and snapshot module | Done: verified, committed 7b1f512, pushed to origin/main | 24 tests pass. Manual check done 2026-11-18 (see below) |
-| 2 | Hook receiver and settle detector | Done: verified, committed (approved 2026-11-19); accepted with limitations | docs/tasks/task-02.md. See "Task 2 review" below |
-| 3 | Run harness | Done: verified, committed (approved 2026-11-27); accepted with limitations | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
-| 4 | Probe format v0 (HTTP) and differential runner | Planned | Noise cancelling via two reference runs |
+| 2 | Hook receiver and settle detector | Done: verified, committed 147b96c, pushed; accepted with limitations | docs/tasks/task-02.md. See "Task 2 review" below |
+| 3 | Run harness | Done: verified, committed 0f8d729, pushed; accepted with limitations. Task 3b follow-ups accepted 2026-11-27, committed (approved 2026-11-28) | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
+| 4 | Probe format v0, generated probes and differential runner | Next | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
 | 5 | Evaluation corpus v0 | Planned | Two planted-bug Node apps, clean changes, scoring script |
-| 6 | Delegation spike | Planned | Resume a Claude Code session from outside; which login it uses |
+| 6 | Delegation spike (re-scoped 2026-11-27) | Planned | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
 | 7 | Fast checks and reference cache | Planned | |
-| 8 | Model gateway, intent and probe writing | Planned | |
+| 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
 | 10 | Gate and reference policy | Planned | |
 | 11 | Headless report and tester round | Planned | 3 to 5 testers |
+
+## Milestone 2 tasks (VS Code extension), planned
+
+The old Spike A (transparent Tauri window) is **replaced** by task 1 below (2026-11-27). Tauri and Rust move to Milestone 4 (Riron for Mac).
+
+| # | Task | Status | Notes |
+|---|------|--------|-------|
+| 1 | Extension skeleton spike | Planned | Rin animating in a sidebar webview, a status bar halo, the engine process started and stopped by the extension; tested in VS Code and Cursor. Decide the engine's Node runtime (VS Code's own via ELECTRON_RUN_AS_NODE, or a bundled Node); verify against current VS Code docs |
+| 2 | Extension-to-engine connection and lifecycle | Planned | Start, restart on crash, shut down with the editor |
+| 3 | packages/ui and Rin's sprite player | Planned | With the halo layers; shared by panel, dashboard and website |
+| 4 | Rin panel and inbox | Planned | |
+| 5 | Status bar halo and badge | Planned | |
+| 6 | Dashboard tab | Planned | Webview editor tab |
+| 7 | First-run flow in the extension | Planned | Workspace Trust and hook approval |
+| 8 | Compliant delegation hand-off | Planned | Built on the Spike E (Task 6) findings |
+| 9 | AI relay (services/relay) | Planned | Weekly allowance (start 50/install), per-IP rate limits, monthly ceiling (start $50), prompt templates held by the relay |
+| 10 | Cross-platform pass | Planned | Windows and Linux CI matrix; fixes from the platform audit below |
+| 11 | Marketplace packaging and publishing | Planned | VS Code Marketplace and Open VSX on every release |
+
+## Risks (additions, 2026-11-27)
+
+| Risk | Why it matters | Mitigation |
+|---|---|---|
+| Relay abuse and cost | A free hosted AI endpoint attracts misuse, and a viral spike could create bills | Relay holds the prompt templates and accepts structured data only (not a general chatbot); anonymous per-install token with a weekly allowance; per-IP rate limits; hard monthly ceiling; deterministic checks keep working when AI pauses |
+| Extension platform limits | Webview restrictions, the editor must be open, VS Code forks differ | Heavy work stays in the engine process; test in each editor before claiming support; the Mac app later covers use outside the editor |
+| Marketplace policy or listing changes | A rejected or delisted extension cuts off installs and updates | Publish to both the VS Code Marketplace and Open VSX; follow both policies; keep the engine usable headless |
+| Electron's Node version constraints | If the engine uses the editor's Node, old or forked editors can lack APIs (for example node:sqlite) and native modules break across Electron versions | No native modules in the engine; check the runtime version at start; decide editor Node vs bundled Node in M2 task 1 |
+| Anthropic policy changes | Riron's hand-off to Claude Code depends on what Anthropic permits and on Claude Code's hook and MCP behaviour | Never use the user's Claude subscription or login; only first-party paths (MCP tool, UserPromptSubmit context); re-check code.claude.com docs before each related task; clipboard fallback |
 
 ## Task 1 manual check (2026-11-18)
 
@@ -104,6 +132,42 @@ Manual checks on a real Express 4 app (`~/riron-playground-express`, `npm run de
 Known limitations carried forward: an absolute symlink inside `node_modules` (e.g. `npm link`) still points into the user's real files; a tiny pgid-reuse window right after an app exits; `ps`-polled memory limit can overshoot by up to 1 s of growth; macOS only.
 - Classification: **accepted with limitations.**
 
+## Task 3b review: run harness follow-ups (2026-11-27)
+
+Spec: docs/tasks/task-03b.md. Subagent (Sonnet) reported 183 tests. My own checks:
+
+- Diff: `src/run/{process,harness,index}.ts`, `src/cli/run.ts`, three test files. No dependencies. Read all of it.
+- Ready now needs the ready condition **and** the assigned port listened on by a process in the app's own tree (`lsof -p <tree pids>`). New status `could-not-verify` with a `reason`; `listeningPorts` in every result. EADDRINUSE on a port other than the assigned one is not retried.
+- My run: typecheck clean, 183/183 (123 main + 60 timing). Hard-rule grep clean.
+- Manual, `~/riron-playground-port3000` (hard-codes 3000): before the fix, log readiness reported **ready** at a dead URL. After: http readiness, log readiness and two copies all give "could not verify: the app listens on port 3000, not the assigned port N (it ignores $PORT)...". With my own server holding 3000: "could not verify: port 3000 is already in use (another copy of the app, or your own dev server)..." in 0.7 s, no retry, my server untouched.
+- Manual, inherited secret: `export RIRON_TEST_SECRET=leak` in the parent shell; the engine process has it, none of the 3 app processes (npm, node --watch, server) do, and the app's /env never mentions it. Automated now too (stubbed real process.env, exact allowlist key set, CLI child).
+- Memory: test strengthened; the child that grows is killed, the parent's own max RSS stayed under the limit. Mechanism: `ps` RSS sum over the tree every 1 s, then SIGTERM/SIGKILL of the tree; plus `--max-old-space-size`. No setrlimit (not enforced on macOS).
+- Regression: Express playground still ready in 715 ms, clean tree kill.
+- Deviation accepted: two old log-readiness fixtures now also listen on $PORT (needed under the new rule; assertions unchanged). Log readiness can take up to 500 ms longer.
+- Classification: **accepted.**
+
+## Platform audit of Tasks 1 to 3 (2026-11-27)
+
+Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
+
+| # | Area | macOS/Unix assumption | Breaks on | Risk |
+|---|---|---|---|---|
+| 1 | Process-tree kill | `process.kill(-pgid)` and `detached: true` process groups; SIGTERM then SIGKILL | Windows (no process groups; SIGTERM is a hard kill; no graceful stop) | M2. Windows needs `taskkill /T /F /PID` via execFile, or a Job Object (native, avoid) |
+| 2 | Process listing and memory limit | `/bin/ps -A -o pid=,ppid=,pgid=,rss=` | Windows (no ps); Linux works with procps ps | M2. Windows: PowerShell `Get-CimInstance Win32_Process` or `/proc` on Linux |
+| 3 | Listening-port check (Task 3b) | `/usr/sbin/lsof` | Windows; Linux often lacks lsof | M2. Linux `/proc/net/tcp` plus `/proc/<pid>/fd`, Windows `Get-NetTCPConnection` |
+| 4 | Run copies | `/bin/cp -c -R` (APFS clone) | Linux (`cp --reflink=auto` only on btrfs/xfs) and Windows: a full copy of node_modules, slow and disk-heavy | M2, design question: copy, reflink, or link node_modules |
+| 5 | Spawning package managers | `spawn('npm', ...)` with no shell | Windows: npm, pnpm and yarn are `.cmd` shims, and Node refuses to spawn `.cmd` without `shell: true` (EINVAL since the 2024 fix for CVE-2024-27980) | M2. Resolve the package manager's JS entry and run it with node, keeping no-shell |
+| 6 | Signals in CLIs and engine shutdown | `SIGINT`/`SIGTERM` handlers | Windows (SIGTERM never delivered) | M2. The extension stops the engine by an IPC message, signals only as fallback |
+| 7 | App environment allowlist | Unix names only (`HOME`, `TMPDIR`) | Windows apps need `SystemRoot`, `PATHEXT`, `COMSPEC`, `TEMP`/`TMP`, `USERPROFILE`, `APPDATA`; without `SystemRoot` even Node crypto fails | M2. Per-OS allowlist |
+| 8 | File modes | `0o600` token, `0o700` home; the token mode check `chmod`s if not `0o600` | Windows ignores POSIX modes (stat reports 0o666), so the check "fixes" every time and protects nothing | M2. Rely on the user-profile ACL on Windows and say so |
+| 9 | Snapshot temp index starts empty | Modes and symlinks come from the file system | Windows (`core.filemode=false`, `core.symlinks=false`): exec bits are lost and symlinks become text files, so the snapshot tree differs from HEAD for those files | M2. Seed the temp index with `git read-tree HEAD` first (also enables stat reuse) |
+| 10 | Git on Windows | No `core.longpaths`; line endings follow the user's `core.autocrlf` | Windows: exports under `~/.riron/snapshots/<name>-<hash>/<40-hex treeId>/` add ~90 characters, so deep paths can pass the 260-character limit | M2. Add `core.longpaths=true` to the hardening config on Windows; reference and new both use the same eol rules, so diffs stay consistent |
+| 11 | fs.watch recursive (settle) | FSEvents on macOS is cheap | Linux: Node implements recursive watch by walking the tree and adding an inotify watch per directory, including node_modules, before our ignore filter runs; slow on big projects and can hit `fs.inotify.max_user_watches` (ENOSPC) | M2. Watch with node_modules and .git pruned, or poll git status |
+| 12 | Forwarder path in hooks-config | `process.execPath` plus the repo's `src/hook/riron-hook.ts` | Everywhere once shipped: extension folders are versioned (`.../riron.riron-1.2.3/`) and the editor's Electron path changes on update, so hooks break on every update; Electron also needs `ELECTRON_RUN_AS_NODE=1`, which a hook entry can't set without a shell | M2 task 1/7. Copy the forwarder to a stable `~/.riron/bin/` and decide the runtime. Fine for M1 (dev only; regenerate after a Node change) |
+| 13 | Path handling | Mostly `path.join/resolve/sep`; `removeRunWorkspace` compares paths case-sensitively | Windows and case-insensitive volumes: a differently cased path is refused (safe direction) | M2, low |
+| 14 | Deleting run copies | `rm -rf` while processes may hold files | Windows: open files make deletes fail with EBUSY until the tree is dead | M2. Retry deletes after the kill |
+| 15 | Native modules | None in the engine (zero runtime deps; only `node:` imports) | n/a | No risk. Native binaries exist only in dev tools (tsc 7, esbuild via tsx, Vite's rolldown/lightningcss/fsevents), never shipped |
+
 ## Follow-ups
 
 - **Native binaries killed by macOS:** 7 crash reports on 2026-11-18 (`tsc` and `esbuild`), all "SIGKILL (Code Signature Invalid)", though the signatures verify. Affects `pnpm typecheck` and anything run through tsx (the `watch`, `snapshot` and `hooks-config` CLIs). Next step before Task 3: try a fresh reinstall (`pnpm install --force`) and see whether the kills stop. If not, options are TypeScript 5.x (plain JS) and running CLIs via Node type stripping instead of tsx; both are dependency or architecture changes, so ask Sanay.
@@ -111,6 +175,30 @@ Known limitations carried forward: an absolute symlink inside `node_modules` (e.
   - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.
 
 ## Decisions log
+
+Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
+
+- **AI strategy:** default AI is hosted by Riron through a relay (Milestone 2) with a weekly free allowance per install (start 50) and a hard monthly ceiling on the total bill (start $50). At the ceiling, hosted AI pauses and deterministic checks continue. Unlimited AI comes from a local model or the user's own API key. The relay holds the prompt templates; the app sends structured data only.
+- **Never use the user's Claude subscription** (Free, Pro or Max credentials) for Riron's AI work or for delegation. Anthropic doesn't permit third-party products to route requests through them (code.claude.com/docs/en/legal-and-compliance). Never use unofficial "free GPT" proxies.
+- **No accounts at launch.** Installs get an anonymous relay token in Milestone 2.
+- **Code access:** Riron reads the project folder locally. No uploads, no GitHub access. Only excerpts of changed code leave the Mac, and only for AI inspections.
+- **Milestone 1 changes:** Task 4 adds deterministic route, page and CLI probes (no AI). Task 6 re-scoped to the MCP-tool and UserPromptSubmit-context hand-offs (no `--resume`/`-p`). Task 8 compares DeepSeek, gpt-oss-120b and Qwen; about one combined call per inspection.
+- **CLAUDE.md rules (2026-11-27):** the model never writes expected values or shell commands (probes are JSON data run by the harness); never claim more safety than is built.
+
+**Extension-first front end, 2026-11-27 (from Sanay; plan re-exported, docs/riron-brand.md added).** Milestone 1 continues unchanged and headless.
+
+1. The front end is a VS Code extension in TypeScript (`apps/vscode-extension`), not a Tauri/Rust shell. Rin lives in a sidebar webview panel with its own activity-bar icon; a halo icon sits in the status bar with an unread-count badge; the inbox is inside the panel; the dashboard is a webview editor tab, not a localhost website.
+2. The engine is unchanged: a separate Node process, started and supervised by the extension. Nothing heavy runs in the extension host. The extension connects to the engine over the local token-protected connection; webviews talk only to the extension, by messages, under a strict content security policy.
+3. Distribution: one extension package published to the VS Code Marketplace and Open VSX on every release. No DMG, notarization or Apple account for now; updates come through the marketplaces.
+4. Platforms: Mac, Windows and Linux through the extension. Built and tested on macOS first, but the engine must be cross-platform. New engine code is written platform-neutral from now on, and anything that can't be is flagged.
+5. The project is the open workspace (no folder picker, no macOS folder-permission prompt). Runtime checks run only in workspaces VS Code trusts (Workspace Trust) and that the user marks as trusted in Riron.
+6. API keys are stored in VS Code SecretStorage, not the macOS keychain.
+7. Delegation is unchanged and compliant: Riron never runs Claude Code. Accepted findings reach it through a local MCP tool Riron provides, or as next-prompt context via the UserPromptSubmit hook. Riron listens to Claude Code's hooks, so it works with Claude Code in the terminal or in its VS Code extension.
+8. Rust and Tauri are deferred to a later "Riron for Mac" app (Milestone 4) with floating Rin on the same engine, for terminal-only users.
+9. Repo layout gains `apps/vscode-extension`, `apps/mac` (later), `apps/website`, `packages/ui` (React components and Rin's sprite player) and `services/relay` (Milestone 2). Folders are created only when a task needs them.
+
+Earlier decisions:
+
 
 - Snapshots: temp index + `git add -A` + `write-tree`, exported with `read-tree` + `checkout-index --prefix` into a plain Riron-owned folder. No worktree registration. Exports are the durable copy (git gc may prune unreferenced objects).
 - Stop is the only trigger; SubagentStop is logged only. Hook always exits 0 fast.
@@ -132,12 +220,14 @@ Known limitations carried forward: an absolute symlink inside `node_modules` (e.
 
 - Node 24: done 2026-11-18. fnm 1.39.0, Node v24.22.3 default, corepack enabled, pnpm 12.21.0, `pnpm install` up to date. I ran typecheck (clean) and tests (24/24) on Node 24 myself. The run took 92 s against 53 s on 25 (mostly transform time); re-time on the next run. Node 24 type stripping verified: a `.ts` file runs with no warning, about 55 ms startup. Note: my tool shell doesn't load .zshrc, so I run commands via `zsh -i -c`.
 
+- **SQLite storage choice (decide before storage is built):** checked 2026-11-27. `node:sqlite` (`DatabaseSync`, no native module) works on our Node 24.22.3 (SQLite 3.54.1, no experimental warning) and inside Cursor 3.29.9's runtime (Electron 43.8.4, Node 24.22.1, run with ELECTRON_RUN_AS_NODE). Current VS Code 1.148.0 (25 Nov 2026) pins Electron 43.8.10 and Node 24.22.1 (from its package.json `nativeBuild.target`, cgmanifest.json and .nvmrc at the 1.148.0 tag), so it should work there too; not yet run on 1.148 itself. It fails on old editors: Sanay's VS Code 1.94.0 (Electron 30.5.1, Node 20.16.0) has no `node:sqlite`. Options: (a) `node:sqlite` on the editor's Node, with a minimum editor version; (b) `node:sqlite` on a bundled Node 24 (works on any editor version, larger download); (c) a WASM SQLite build (a new dependency). Recommendation pending M2 task 1's runtime decision.
+- **Sanay's VS Code is 1.94.0 and can't update:** it runs translocated (from a temp copy, not /Applications). Move it into Applications.
 - Weekly hours (to turn the 20 to 25 week plan into dates).
-- Monthly model spending cap during development.
+- ~~Monthly model spending cap~~: answered 2026-11-27 (relay ceiling $50/month; development uses free tiers that don't train on inputs).
 
 ## Task 3 decisions (2026-11-19, my calls; Sanay can override)
 
-- macOS only for Milestone 1 (the plan's "the OS you use daily"). macOS-specific code kept in small functions.
+- macOS only for Milestone 1 (the plan's "the OS you use daily"). macOS-specific code kept in small functions. Superseded 2026-11-27: the engine must become cross-platform (Milestone 2 task 10); see "Platform audit".
 - Apps never run inside an export. Each run gets an APFS clone copy under `~/.riron/runs/<runId>`, deleted afterwards. Clone copies are instant and use almost no disk (disk is 98% full, about 9 GB free).
 - No dependency installs yet: the user's `node_modules` is cloned into the run copy, read-only from the project. Running installs means running agent-written install scripts, which is a security decision for a later task. A lockfile or package.json dependency change gives a `deps-mismatch` warning.
 - Environment built from an allowlist (PATH plus fixed values, a run-local HOME and TMPDIR, fakes from `.env.example`), never by stripping `process.env`. `.env` is never read.

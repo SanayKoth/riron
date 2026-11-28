@@ -2,7 +2,7 @@
 
 Nov 14, 2026 · @Sanay Kothalkar
 
-Riron is a free desktop app whose companion, Rin, catches the mistakes AI coding agents make, hands each one back to the agent, and checks that the fix actually works. This plan locks the product, the catching method, the stack and the KPIs before development starts.
+Riron is a free VS Code extension whose companion, Rin, catches the mistakes AI coding agents make, hands each one back to the agent, and checks that the fix actually works. This plan locks the product, the catching method, the stack and the KPIs before development starts.
 
 ## Decisions at a glance
 
@@ -13,11 +13,11 @@ Every row below is decided unless marked open. Later sections give the reasoning
 | Goal | 100,000 downloads within 24 months of launch. Free, no revenue target |
 | Character | Rin, Riron's companion: a white pixel blob with a floating halo and a checkered pixel motif |
 | First agent | Claude Code. Cursor is the second integration, after launch |
-| First operating system | macOS |
-| Desktop shell | Tauri 2, written in Rust |
-| Companion and inbox UI | TypeScript with React, rendered in Tauri's webview. The blob is drawn on a canvas |
-| Inspection engine | TypeScript on Node, shipped as a bundled background process (a Tauri sidecar) |
-| Dashboard | TypeScript with React, served by the engine on localhost |
+| Platforms | Mac, Windows and Linux through the extension. Built and tested on macOS first |
+| Editor integration | A VS Code extension (TypeScript), published on the VS Code Marketplace and on Open VSX for Cursor and Windsurf. A standalone Mac app with floating Rin comes later |
+| Companion and inbox UI | TypeScript with React in a VS Code webview: Rin's panel in the sidebar, plus a halo in the status bar. Rin is drawn on a canvas |
+| Inspection engine | TypeScript on Node, run as a separate background process that the extension starts and supervises |
+| Dashboard | TypeScript with React, opened as an editor tab (a webview) inside VS Code |
 | Storage | SQLite on the user's machine |
 | Catching method | Intent-targeted differential probing with an independent confirmation gate |
 | Oracle rule | The model never writes expected values. A trusted reference version of the app, runtime signals and existing tests decide what is correct |
@@ -28,7 +28,7 @@ Every row below is decided unless marked open. Later sections give the reasoning
 | Data | Local-first. Only code excerpts for AI inspections leave the machine, to the relay or to the provider the user chose |
 | Reference version | The last clean snapshot. It is held while a confirmed finding is open, so a broken version never becomes trusted |
 | Trust model | Three isolation layers: source, process and operating system. Runtime checks run only in projects the user marks as trusted |
-| First milestone | A headless core verification prototype, proven on Node/TypeScript web apps and judged by 3 to 5 testers before the desktop app is built |
+| First milestone | A headless core verification prototype, proven on Node/TypeScript web apps and judged by 3 to 5 testers before the extension's interface is built |
 | Accounts | None at launch. An anonymous install token covers the AI allowance; accounts come later with a web dashboard |
 
 ## Vision, goal and principles
@@ -46,23 +46,25 @@ The principles below are ranked. When two conflict, the higher one wins.
 
 ## Audience and positioning
 
-The launch audience is solo developers and hobbyists who already run Claude Code on their desktop. They feel the supervision burden daily and can judge whether a finding is real.
+The launch audience is solo developers and hobbyists who already run Claude Code in VS Code, Cursor or Windsurf. They feel the supervision burden daily and can judge whether a finding is real.
 
-- **In scope:** independent developers, students, solo founders, and technically curious vibe coders working in a desktop editor or terminal.
-- **Out of scope for launch:** browser-only builders (Riron cannot see their work) and enterprise teams.
+- **In scope:** independent developers, students, solo founders, and technically curious vibe coders working in VS Code, Cursor or Windsurf.
+- **Out of scope for launch:** browser-only builders (Riron cannot see their work), terminal-only users who never open an editor (covered later by the Mac app), and enterprise teams.
 - **Positioning line:** your agents' guardian angel. The halo carries it visually.
 - **Against competitors:** agent monitors tell you that an agent stopped. Riron tells you whether what it did actually works, with evidence, sends the problem back, and keeps rechecking every behaviour that ever broke. That growing project memory is the advantage a built-in checker would take longest to copy.
 
 ## Product breakdown
 
-The product has four surfaces: the companion on screen, the inbox it opens, the local dashboard, and a first-run setup. The character is the hook; verified findings are the reason people keep it installed.
+The product has four surfaces: Rin's panel in the editor, the inbox inside it, the dashboard tab, and a first-run setup. The character is the hook; verified findings are the reason people keep it installed.
 
 ### The companion
 
-- **Placement:** a small transparent window near the top right of the screen, draggable, always on top. Clicks pass through everywhere except the blob itself.
-- **Size:** shown at 48 to 64 px. A 32 px variant is needed for the menu bar or tray icon.
+- **Where Rin lives:** a Riron panel in the editor's sidebar, with its own icon in the activity bar. Rin animates there, and the inbox opens in the same panel.
+- **The status bar:** a small halo icon in the status bar stays visible even with the panel closed. Clicking it opens the panel.
+- **Size:** 48 to 96 px in the panel; a 16 px halo in the status bar.
 - **Identity, from the mascot sheet:** a soft white pixel blob, a floating halo, the checkered pixel motif on its side, subtle sparkles, a five-tone grayscale palette, and the line "a quiet little blob in a busy digital world."
-- **The halo is the notification channel.** A steady glow means unread findings, a slow pulse means inspecting, and no glow means all clear. This keeps Rin quiet without hiding what matters.
+- **The halo is the notification channel,** in the panel and the status bar alike. A steady glow means unread findings, a slow pulse means inspecting, and no glow means all clear. A count badge on the activity-bar icon shows unread findings.
+- **Later, on the desktop:** a standalone Mac app will let Rin float on top of everything, outside the editor, using the same engine.
 
 &#91;image: Mochi\_ Little Coding Companion.png\]
 
@@ -88,7 +90,7 @@ Each expression and animation on the sheet maps to one product state, so the blo
 
 **Assets the sheet is missing:**
 
-- Delegating: Rin carrying a small envelope marked with the pixel motif toward the screen edge.
+- Delegating: Rin carrying a small envelope marked with the pixel motif toward the edge of the panel.
 - Waiting on agent: shown between Accept and the verification result.
 - Engine offline or error.
 - A light-theme variant with a dark outline, since a white blob vanishes on light editor themes.
@@ -98,7 +100,7 @@ Each expression and animation on the sheet maps to one product state, so the blo
 
 ### The inbox
 
-Hovering over Rin opens a compact inbox of at most five findings, ranked by severity, then confidence, then recency.
+The inbox sits under Rin in the panel: at most five findings, ranked by severity, then confidence, then recency. Clicking a finding's file reference jumps straight to that line in the editor.
 
 | Part of a finding | Example |
 | --- | --- |
@@ -116,7 +118,7 @@ Hovering over Rin opens a compact inbox of at most five findings, ranked by seve
 
 ### The dashboard
 
-A local web page, opened from the tray or the inbox.
+An editor tab inside VS Code, opened from the panel or the command palette.
 
 - **Today:** verified catches, pending findings, and what each agent turn was checked for.
 - **Findings:** every finding with filters, and a detail view with the evidence, a timeline and a one-click replay of the probe.
@@ -129,13 +131,13 @@ A local web page, opened from the tray or the inbox.
 
 The target is a first real result within the first session, before asking for any AI setup.
 
-1. Install and launch. Rin appears and waves.
-2. Pick a project folder. It must be a git repository; Riron offers to initialize one.
-3. Trust the project. Riron explains that it will run the project's own install, build, test and start commands, on copies, automatically.
+1. Install Riron from the Extensions view: the VS Code Marketplace in VS Code, or Open VSX in Cursor and Windsurf. Rin appears in the sidebar and waves.
+2. Riron uses the open workspace as the project. It must be a git repository; Riron offers to initialize one.
+3. Trust the project. Riron works only in workspaces the editor already trusts, and explains that it will run the project's own install, build, test and start commands, on copies, automatically.
 4. Approve the Claude Code hook, shown as a diff before anything is written.
 5. Confirm the detected install, build, test and start commands, or edit them once.
-6. Riron runs fast checks and a start check on the current code and shows the first result. No AI key is needed. This snapshot becomes the starting point, not a known-good version.
-7. Turn on AI probing: add a model key and set a monthly budget cap.
+6. Riron runs fast checks and a start check on the current code and shows the first result. This snapshot becomes the starting point, not a known-good version. The free hosted AI allowance works from here on with no setup.
+7. Optionally choose another AI source in settings: your own API key or a local model.
 8. Optionally answer three questions for the vision note. The answer to "what must never break" becomes the first invariants.
 
 ## A session, end to end
@@ -146,29 +148,29 @@ This is the demo clip and the core loop. Each step names the blob state the user
 2. Claude Code finishes its turn and fires its Stop hook. Rin **stretches** while the files settle.
 3. The engine snapshots the code and runs fast checks, then probes if the change touches runtime behaviour. Rin **reads**, then **thinks**.
 4. A probe crashes the new version but not the trusted reference. The gate re-runs both in fresh copies: the reference passes again and the new version crashes again. Rin catches **on fire**; the halo glows.
-5. The developer hovers, reads one plain sentence plus the evidence, and taps Send to Claude Code. Rin **walks** off carrying the envelope.
-6. Claude Code receives the evidence in its own session, fixes the handler, and stops. Rin **waits**.
+5. The developer opens the finding in the panel, reads one plain sentence plus the evidence, and clicks Send to Claude Code. Rin **walks** off carrying the envelope.
+6. Claude Code picks up the finding through Riron's local tool, or as context on the developer's next prompt, fixes the handler, and stops. Rin **waits**.
 7. The engine re-runs the exact failing probe plus the regression set on the new code. It passes. Rin is **happy**, and the catch is counted as verified.
 
 Other outcomes: the fix still fails (the finding reopens with the new evidence), the check cannot run (**confused**, labelled could not verify), or the developer taps Not a problem (the signature is muted and the reason is logged).
 
 ## Architecture
 
-Three processes run on the user's machine: the Rust shell, the companion window, and the TypeScript engine, which does all the inspecting. The engine is separate so it keeps working if a window crashes, and so the evaluation harness can run it with no UI.
+Riron is a VS Code extension plus a separate engine process on the user's machine. The extension owns everything the user sees. The engine does all the inspecting, in its own process, so the editor never slows down and the evaluation harness can run it with no UI.
 
-&#91;embedded content: architecture · shell, companion, engine, copies under test\]
+&#91;embedded content: architecture · extension, Rin panel, engine, copies under test\]
 
-The companion and dashboard talk to the engine over a local WebSocket. Claude Code reaches the engine through its hooks, and the engine reaches Claude Code by resuming the agent's session.
+Rin's panel and the dashboard tab talk to the engine through the extension, over a local connection. Claude Code reaches the engine through its hooks. The engine never runs Claude Code: accepted findings reach it through a local tool or as next-prompt context. The hosted AI relay arrives in Milestone 2.
 
 ## Languages and technology
 
-The app uses two languages: Rust for the thin native shell, and TypeScript for everything else. Rust does not draw the UI; Tauri's Rust core owns the windows, and the blob and inbox are drawn with web technology inside them. This replaces the earlier Electron suggestion, because a companion that runs all day must stay light.
+The whole MVP is TypeScript. The VS Code extension owns the interface, and the engine runs as a separate Node process. Rust and Tauri are reserved for the later standalone Mac app, where floating Rin needs native windows.
 
 | Part | Built with | Why | Rejected alternative |
 | --- | --- | --- | --- |
-| Desktop shell: windows, tray, autostart, updates, launching the engine | Rust, Tauri 2 | Small always-on footprint, native transparent always-on-top windows, built-in sidecar and updater support | Electron, which ships a full browser and is heavier for an all-day app |
-| Companion window: blob and inbox | TypeScript, React, HTML canvas for sprites | Sprite animation and rich inbox layout are easiest in web tech; same language as the dashboard | Native Rust UI toolkits, which are weaker for sprite animation and rich text |
-| Inspection engine | TypeScript on Node, bundled as a sidecar binary | Separate process, so it survives UI crashes and runs headless in tests; Playwright and model SDKs are first-class in Node | A Rust engine: faster, but no official Playwright and slower to iterate on prompts |
+| VS Code extension: activation, commands, status bar, panel, launching and supervising the engine | TypeScript, VS Code Extension API | Runs where developers already work; installs and updates through the marketplaces; one package covers VS Code, Cursor and Windsurf | A standalone desktop app first: harder to discover and install, and Mac-only at launch (planned for later) |
+| Rin panel and inbox | TypeScript, React in a VS Code webview, HTML canvas for sprites | Webviews are how extensions show custom UI; shares code with the dashboard and the website | VS Code's built-in tree views, which can't animate Rin |
+| Inspection engine | TypeScript on Node, a child process started by the extension | Separate process, so it survives UI crashes and runs headless in tests; Playwright and model SDKs are first-class in Node | Running inside the extension host, which would slow the editor during inspections |
 | Browser probes | Playwright | Drives a headless browser to click, type and read pages, using the browser build pinned to the Playwright version so runs are reproducible | Free-form scripts written by the model |
 | Code index | tree-sitter grammars through WebAssembly | One parsing library covers many languages. It reads syntax only; routes, frameworks and test coverage need adapters and runtime evidence | Per-language analyzers |
 | Storage | SQLite | One local file, no server | A hosted database |
@@ -177,16 +179,18 @@ The app uses two languages: Rust for the thin native shell, and TypeScript for e
 | Secret scanning | Gitleaks, run as an external tool | Fast, runs on every write | Model-only review |
 | Model gateway | A TypeScript module speaking the common provider APIs | Swap DeepSeek, Claude or a local model without code changes | Hard-wiring one vendor |
 | Probe format | A JSON schema, validated before anything runs | The model fills in data, never code | Letting the model write shell commands |
-| Dashboard | TypeScript, React, served by the engine on localhost | Shares components with the inbox | A hosted website |
+| Dashboard | TypeScript, React in a webview editor tab | Shares components with the inbox | A hosted website |
 
 **Notes and known risks:**
 
-- Rust is only the shell, probably under a tenth of the code. Most work happens in TypeScript.
-- On macOS, transparent windows in Tauri need its private-API setting, which the Mac App Store rejects (rechecked against the Tauri 2 documentation on Nov 15). Distribute a signed, notarized download instead.
-- On Linux, transparency needs a compositor. Each operating system uses a different webview, so test the blob's rendering on every target.
-- Playwright uses the browser build pinned to its version, downloaded on first probe, so results match between your machine, the evaluation harness and users. The user's installed Chrome is an optional fallback only.
+- The extension itself stays light: anything heavy runs in the engine process, never in the extension host, so the editor never stutters.
+- Webviews run under a strict content security policy and talk to the extension by messages. Only the extension connects to the engine.
+- One extension package is published twice: on the VS Code Marketplace for VS Code, and on Open VSX for Cursor, Windsurf and other VS Code-based editors. Check each editor's support for the APIs used before claiming it.
+- Riron listens to Claude Code's hooks, not to the editor, so it works whether Claude Code runs in the terminal or in its own VS Code extension.
+- Playwright uses the browser build pinned to its version, downloaded on first probe, so results match between your machine, the evaluation harness and users.
+- How the engine gets its Node runtime (VS Code's own, or a bundled one) is settled in the Milestone 2 extension spike.
 - Check the licences of OSV-Scanner, Semgrep and Gitleaks before bundling them.
-- Phase 0 includes a one-day spike that proves the transparent, click-through, always-on-top window on your OS before anything else is built.
+- The later Mac app reuses the engine. Tauri's macOS transparency limits (a private API, so no Mac App Store) apply then, not now.
 
 ## The catching method
 
@@ -370,7 +374,7 @@ There are no accounts at launch. Each install gets an anonymous token from the r
 
 ### How Riron reads your code
 
-Riron runs on the Mac and reads the project folder directly. There are no uploads and no GitHub access. The user picks the folder at first run, and macOS asks once if it's in Desktop, Documents or Downloads. The project must be a git repository. Only excerpts of changed code leave the Mac, and only for AI inspections.
+Riron runs on the user's machine and reads the open workspace directly, through the extension. There are no uploads and no GitHub access, and no extra macOS permission prompt, because Riron works within the editor's existing access. The project must be a git repository. Only excerpts of changed code leave the machine, and only for AI inspections.
 
 ## Finding states and severity
 
@@ -430,7 +434,7 @@ The KPI that matters most is confirmed-finding precision, because trust drives r
 
 | KPI | Definition | Beta target | Launch target |
 | --- | --- | --- | --- |
-| Idle memory | Shell plus engine, with no probe running | 250 MB or less | 200 MB or less |
+| Idle memory | Extension plus engine, with no probe running | 250 MB or less | 200 MB or less |
 | Idle CPU | Average while watching | 2% or less | 1% or less |
 | Fast-check latency | Median seconds from settle to fast-check result, small project | 90 or less | 60 or less |
 | Probe latency | Median minutes from settle to probe result | 5 or less | 3 or less |
@@ -461,7 +465,7 @@ Riron reads source code and runs apps an agent just changed, so trust is a featu
 | Process isolation | Stripped environment with fake values, time and memory limits, the whole process tree killed after each run, random ports, browser locked to localhost | Stop code from reading files the user's account can read, or from making network calls | Milestone 1 |
 | Operating-system sandbox | Restricts file and network access at the OS level | Depends on the OS and its sandbox tools | Chosen after the OS decision. Until it exists, runtime checks run only in trusted projects, with the boundary stated plainly |
 
-**Trust boundary.** Runtime checks run only in projects the user marks as trusted. Riron runs the project's own commands, the same ones the agent and the user already run, but automatically, sooner and more often. Riron never describes runtime checks as sandboxed unless the OS layer is in place.
+**Trust boundary.** Runtime checks run only in projects the user marks as trusted, inside workspaces the editor itself trusts. Riron runs the project's own commands, the same ones the agent and the user already run, but automatically, sooner and more often. Riron never describes runtime checks as sandboxed unless the OS layer is in place.
 
 - **Install guard:** when the agent adds or changes dependencies, Riron runs OSV-Scanner first and asks before installing, or installs with install scripts disabled where the package manager supports it.
 - **Local server:** the engine listens on 127.0.0.1 only, on a random port, and every request (hooks and UI) must carry a per-install token. It rejects requests from web pages, so a malicious site cannot poke it.
@@ -470,7 +474,7 @@ Riron reads source code and runs apps an agent just changed, so trust is a featu
 - **Never read:** `.env` files, key files, and anything Gitleaks flags.
 - **Prompt injection:** code, comments and agent messages are treated as data. Because the model can only fill in probe data, an injected instruction cannot make it run commands.
 - **Delegation:** the user sees the exact prompt before it goes to the agent. Nothing is sent automatically in the MVP.
-- **Keys and updates:** API keys live in the operating system's keychain. Updates are signed.
+- **Keys and updates:** API keys are stored in the editor's secret storage. Updates ship through the marketplaces.
 - **Telemetry:** opt-in, anonymous counts only. No code, file names or findings text.
 
 ## MVP scope
@@ -480,7 +484,7 @@ The MVP proves the core loop on one agent, one operating system and two stacks. 
 | Area | In the MVP | Deliberately later |
 | --- | --- | --- |
 | Agents | Claude Code | Cursor first, then Codex and others |
-| Operating system | The one you use daily | The other two |
+| Operating system | Mac, Windows and Linux through the extension; tested on macOS first | A standalone Mac app with floating Rin |
 | Stacks | Node/TypeScript web apps. Python and a custom adapter before beta if on schedule | Go, Rust, Java and Kotlin, Ruby, PHP, .NET |
 | Checks | Fast checks, security scanners, differential HTTP and browser probes, the gate, verification | Native property and mutation tests, full-app exploration, performance testing |
 | Findings | Bugs, regressions, failed agent claims, security issues | Feature suggestions, design drift, goal-drift review |
@@ -505,8 +509,9 @@ The central claim is proven headless before any interface polish.
 | Milestone | Phases | Done when |
 | --- | --- | --- |
 | 1. Core verification prototype | 0 to 2 | On Node/TypeScript web apps, the engine hears a real Claude Code turn, snapshots it safely, starts both versions, runs AI-written probes, confirms a planted regression through the gate, re-verifies after a fix, and prints the evidence from a command line. Three to five testers judge the findings useful |
-| 2. Usable desktop product | 3 to 5 | The companion, inbox, delegation, dashboard and first run work end to end on real projects, and the AI relay with its allowance and budget ceiling is live |
+| 2. Usable VS Code extension | 3 to 5 | The VS Code extension's Rin panel, inbox, delegation, dashboard and first run work end to end on real projects, and the AI relay with its allowance and budget ceiling is live |
 | 3. Beta and launch | 6 to 7 | Beta KPIs met, then the launch campaign |
+| 4. Riron for Mac (later) | After launch | A standalone Tauri app with floating Rin on the same engine, for terminal-only users and anyone who wants Rin outside the editor |
 
 ### Milestone 1 tasks
 
@@ -533,18 +538,21 @@ One monorepo with pnpm workspaces:
 ```text
 riron/
   apps/
-    shell/          Rust, Tauri: windows, tray, autostart, updater, engine supervisor
-    companion/      TypeScript, React: blob canvas, halo, inbox
-    dashboard/      TypeScript, React: served by the engine on localhost
+    vscode-extension/  TypeScript: activation, commands, status bar, Rin panel and dashboard webviews, engine supervisor
+    mac/               Later: Rust and Tauri standalone app with floating Rin
+    website/           Astro site (see the brand and website plan)
   packages/
-    engine/         TypeScript, Node: hooks server, settle, snapshot, pipeline, store
-    probe-dsl/      JSON schemas and runners for HTTP, CLI and browser probes
-    adapters/       Stack adapter data files (node, python, custom)
-    llm-gateway/    Provider-agnostic model calls, budgets, caching
-    shared/         Finding schema, event types, severity rubric
-  evals/            Planted-bug apps, clean changes, real bugs, recorded sessions
-  assets/sprites/   Sprite sheets and JSON atlases
-  docs/             This plan, decisions, the probe format spec
+    engine/            TypeScript, Node: hooks server, settle, snapshot, pipeline, store
+    probe-dsl/         JSON schemas and runners for HTTP, CLI and browser probes
+    adapters/          Stack adapter data files (node, python, custom)
+    llm-gateway/       Provider-agnostic model calls, budgets, caching
+    ui/                React components and Rin's sprite player, shared by the panel, dashboard and website
+    shared/            Finding schema, event types, severity rubric, brand tokens
+  services/
+    relay/             Milestone 2: the hosted AI relay
+  evals/               Planted-bug apps, clean changes, real bugs, recorded sessions
+  assets/sprites/      Sprite sheets and JSON atlases
+  docs/                This plan, decisions, the probe format spec
 ```
 
 ### The first two weeks
@@ -552,7 +560,7 @@ riron/
 Five spikes, each a day or two, prove the risky plumbing before real code is written.
 
 - [ ] Set up the monorepo, continuous integration and linting
-- [ ] Spike A: a transparent, click-through, always-on-top Tauri window showing one blob frame. Moved to the start of Milestone 2; it can run any time once the OS is chosen
+- [ ] Spike A: an extension skeleton: Rin animating in a sidebar webview, a status bar halo, and the engine process started and stopped by the extension, tested in VS Code and Cursor. Runs at the start of Milestone 2
 - [ ] Spike B: Claude Code's Stop and UserPromptSubmit hooks posting to a localhost server and returning immediately, confirming that Stop fires only when the main turn ends
 - [ ] Spike C: a snapshot through a temporary git index and a temporary commit, confirming your own git state is untouched across staged, unstaged, untracked and ignored files, branch switches, detached HEAD, rebases, submodules, symlinks, and cleanup after an interrupted run
 - [ ] Spike D: one sample app started as old and new versions on two ports, three hand-written JSON probes, results compared with noise removed
@@ -575,7 +583,7 @@ The two risks that can sink the project are noisy findings and apps that will no
 | First run on a project | Differential checks only catch changes, not bugs that already existed | Say so plainly; fast checks and runtime signals still catch existing crashes |
 | Delegation depends on Claude Code behaviour | Resume and login rules could change | Spike E early; delegation uses only first-party paths (a local tool Claude Code calls, or next-prompt context); clipboard fallback |
 | Agent vendors build their own checking | The gap Riron fills could shrink | Ship fast; lean on independent verification and cross-agent support later |
-| Cross-platform window quirks | Transparency and webviews differ by OS | Spike A, one OS for the MVP, test the blob on each OS before adding it |
+| Extension platform limits | Webview restrictions, the editor must be open, and VS Code-based editors differ | Heavy work stays in the engine process; test in each editor before claiming support; the Mac app later covers use outside the editor |
 | Model cost on a free tool | A viral spike could create bills | Bring your own key, per-turn and monthly caps, deterministic fallback |
 | Running code safely | Probes could trigger side effects | Probes as data, fake environment, fresh seed data per run |
 | Clones | A blob with an inbox is easy to copy | Compete on finding quality, speed and brand |
@@ -589,7 +597,7 @@ Go public once the full loop works, with polished clips of the finished product 
 
 - **Hero clip:** the agent says "done," Rin catches fire, the developer taps Send, the fix lands, Rin is happy. Under 30 seconds, understandable in five.
 - **Content bank:** 15 to 20 clips ready before launch, posted daily for two weeks. Every clip shows a real catch.
-- **Channels:** X, YouTube Shorts and developer creators, Reddit developer communities, Hacker News and Product Hunt, staggered so each gets its own moment. TikTok and Reels are secondary.
+- **Channels:** X, YouTube Shorts and developer creators, Reddit developer communities, Hacker News and Product Hunt, staggered so each gets its own moment. TikTok and Reels are secondary. The marketplace listing itself is a channel: its name, icon, screenshots and description are tuned for marketplace search.
 - **Early users:** 10 to 20 people lined up to try it and share on day one.
 - **Your marketing friend:** reviews the hero clip, storyboards the content bank, picks 3 to 5 creators, and pressure-tests hooks. Agree what he does and what he receives before serious work starts.
 - **Keep private until launch:** how detection and verification work internally, and the roadmap.
@@ -601,7 +609,7 @@ Your time is the biggest cost, followed by a few fixed bills. Set limits for bot
 
 - **Time:** a weekly hour budget and a review date at each gate.
 - **Spending cap:** a monthly maximum, with a plan for what happens if a spike passes it.
-- **Fixed costs:** an Apple developer account and a Windows code-signing certificate when you ship on those platforms, a domain, and trademark checks on the final name.
+- **Fixed costs:** free VS Code Marketplace publisher and Open VSX accounts (an Apple developer account only for the later Mac app), a domain, and trademark checks on the final name.
 - **Model costs:** paid by users through their own keys; your own costs are development and the evaluation harness.
 - **Funding:** choose one before launch from donations, sponsors, a later optional paid tier, or savings with a hard limit.
 - **Licence:** open source builds trust and visibility but makes cloning easier; closed source keeps control.
@@ -612,7 +620,7 @@ Your time is the biggest cost, followed by a few fixed bills. Set limits for bot
 
 The first four block Phase 0. The rest can wait until the gate named beside them.
 
-- [ ] Operating system for the MVP (also decides the sandbox options)
+- [ ] Marketplace publisher name and extension ID (before beta)
 - [ ] Weekly hour budget and review dates (re-estimates the schedule)
 - [ ] Monthly ceiling for hosted AI across all users (starting value $50), plus your own development spend
 - [ ] Delegation login path, settled by Spike E
