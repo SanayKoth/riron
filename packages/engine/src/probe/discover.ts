@@ -45,6 +45,10 @@ export interface Targets {
 }
 
 export const SKIPPED_DIRS: ReadonlySet<string> = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'out', 'coverage']);
+/** Test folders are skipped everywhere, except `test` and `tests` inside a Next.js router root, where a folder name is a URL segment. */
+const TEST_DIRS: ReadonlySet<string> = new Set(['test', 'tests', '__tests__']);
+const ROUTER_ONLY_TEST_DIRS: ReadonlySet<string> = new Set(['test', 'tests']);
+const TEST_FILE = /\.(?:test|spec)\.[^/]+$/;
 export const MAX_SCANNED_FILE_BYTES = 512 * 1024;
 const SOURCE_FILE = /\.(?:js|cjs|mjs|ts|tsx|jsx)$/;
 const WRITING_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -146,8 +150,11 @@ function listProjectFiles(projectDir: string): ProjectFile[] {
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (!SKIPPED_DIRS.has(entry.name)) walk(abs, rel);
+        if (SKIPPED_DIRS.has(entry.name)) continue;
+        if (TEST_DIRS.has(entry.name) && !(ROUTER_ONLY_TEST_DIRS.has(entry.name) && nextRoot(`${rel}/`) !== null)) continue;
+        walk(abs, rel);
       } else if (entry.isFile()) {
+        if (TEST_FILE.test(entry.name)) continue;
         out.push({ rel, abs });
       }
     }
@@ -202,7 +209,12 @@ export function readPackageBins(projectDir: string, warnings: string[] = []): Bi
 
 const routeKey = (route: { method: string; path: string }): string => `${route.method} ${route.path}`;
 
-/** Reads files only. Skips node_modules, .git, build output and files over 512 KB. */
+/**
+ * Reads files only. Skips node_modules, .git, build output, files over 512 KB, test files
+ * (`*.test.*`, `*.spec.*`) and `__tests__` folders everywhere, and `test`/`tests` folders
+ * except inside a Next.js router root (`app`, `src/app`, `pages`, `src/pages`), where a folder
+ * name is a URL segment.
+ */
 export function discoverTargets(projectDir: string): Targets {
   const warnings: string[] = [];
   const routes = new Map<string, Route>();

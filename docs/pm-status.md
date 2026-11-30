@@ -29,7 +29,8 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 1 | Repo scaffold and snapshot module | Done: verified, committed 7b1f512, pushed to origin/main | 24 tests pass. Manual check done 2026-11-18 (see below) |
 | 2 | Hook receiver and settle detector | Done: verified, committed 147b96c, pushed; accepted with limitations | docs/tasks/task-02.md. See "Task 2 review" below |
 | 3 | Run harness | Done: verified, committed 0f8d729, pushed; accepted with limitations. Task 3b follow-ups accepted 2026-11-27, committed (approved 2026-11-28) | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
-| 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed (approved 2026-11-30). Task 4b follow-ups in progress | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
+| 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed `3d057d8` (approved 2026-11-30) | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
+| 4b | Task 4 follow-ups: token rule, first error line in evidence, discovery skips test files (`docs/tasks/task-04b.md`) | Accepted; Verified; committed (approved 2026-11-30) | Ctrl-C manual check passed with no code change; `--concurrency` above 1 stays untested |
 | 5 | Evaluation corpus v0 | Planned | Two planted-bug Node apps, clean changes, scoring script |
 | 6 | Delegation spike (re-scoped 2026-11-27) | Planned | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
 | 7 | Fast checks and reference cache | Planned | |
@@ -178,9 +179,40 @@ Limitations carried forward:
 - **Token rule over-masks hyphenated slugs that contain a digit** (e.g. `my-first-blog-post-2024-final` becomes `<token>`), which can hide a real change. Decision for Sanay.
 - **Finding evidence shows the last log lines**, which for a stack trace are deep frames, not the error message ("planted regression" isn't visible). Show the first error line too (small follow-up).
 - Express scan matches any `<ident>.get('/x'` (client calls, test files), giving low-value probes; visible through `referenceNotFound`. Next.js: top-level folders only, no `export { x as GET }`.
-- Untested: Ctrl-C during a differential run; concurrency 3.
+- Untested: Ctrl-C during a differential run (done 2026-11-30, see below); `--concurrency` above 1 (default 1; stays untested).
 - Platform: CLI probes use `detached` process groups (same as Task 3; M2 task 10).
 - Classification: **accepted with limitations.**
+- 2026-11-30: Sanay decided the token rule (pure hex, or base64url with upper, lower and digit) and asked for the first error line and for discovery to skip test files: Task 4b.
+
+## Task 4b manual check: Ctrl-C during diff (2026-11-30, committed code `3d057d8`, Express playground)
+
+SIGINT sent to the whole process group (what Ctrl-C does), at four moments; then SIGKILL, which can't be caught, twice. App processes were found by working directory (`lsof -d cwd` under `~/.riron/runs`).
+
+| Moment | Signal | Result |
+|---|---|---|
+| First run, while cloning | INT | Pass: "SIGINT: stopping", "riron diff: interrupted"; engine gone; no run folder; no app processes |
+| First run, app up (3 processes) | INT | Pass: same; nothing left |
+| Second run (reference B), app up | INT | Pass: nothing left |
+| Third run (new version), app up | INT | Pass: nothing left |
+| Second run, during the clone (before `run.json`) | KILL | No processes left; the run folder stayed. The next start left it (a folder without `run.json` is kept for 1 hour, in case its engine is still cloning). Backdated 2 h: the next start removed it. Pass, as designed |
+| First run, app up | KILL | The app's 2 processes (own process group) and the run folder stayed. The next `diff` printed "reaped stale run ...", killed both and removed the folder. Pass |
+
+Playground still clean at `a8ff27d` afterwards. Possible later improvement: write an owner marker before the clone, so a record-less folder whose engine is dead is removed at once instead of after 1 hour (only disk space is at stake, no processes).
+
+## Task 4b review (2026-11-30)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Typecheck and tests, twice | Pass: typecheck 2/2; tests 215 main + 75 timing, both times; no tsc or esbuild crash reports |
+| 2 | Code review (all changed files) | Pass: `isVolatileRun` follows the rule exactly; `firstErrorLine` is computed from all lines written during the probe, before the cut to 50; it is normalized like the log lines and never affects a verdict; the test-folder skip keeps `test`/`tests` inside Next.js router roots. No existing test expectation edited |
+| 3 | Hard-rule greps | Pass: no new spawn, exec, shell or write calls; no dependency or lockfile change |
+| 4 | Planted throw on the Express playground | Pass: the CLI prints `error: Error: planted regression` above the stack frames; 1 suspected finding; exit 1 |
+| 5 | Clean baseline after the change | Pass: 7 same, 0 findings, 0 changes, 1579 ms. The new token rule adds no noise here |
+| 6 | Leftovers | Pass: playground reset to clean `a8ff27d`; no run folders |
+
+Accepted deviation: the extra exported helper `startErrorLine` in `differential.ts`, so the fails-to-start evidence can be unit-tested; there is also a real-run test for it.
+
+Small note (no action): the error-line pattern also matches a log line such as `lastError: null` (an identifier ending in "Error", then a colon). It only affects which line is shown as evidence.
 
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
@@ -206,6 +238,7 @@ Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it
 
 ## Follow-ups
 
+- **Repo on iCloud Desktop (2026-11-30):** the first Task 4 commit failed with "index.lock write error: Operation timed out". The retry worked and `git fsck` was clean. `~/Desktop` is an iCloud file-provider folder, and syncing or offloading can stall file writes. Suggest moving the repo out of Desktop (e.g. `~/projects/riron`), or turning off Desktop & Documents sync. Sanay's call.
 - **Native binaries killed by macOS:** 7 crash reports on 2026-11-18 (`tsc` and `esbuild`), all "SIGKILL (Code Signature Invalid)", though the signatures verify. Affects `pnpm typecheck` and anything run through tsx (the `watch`, `snapshot` and `hooks-config` CLIs). Next step before Task 3: try a fresh reinstall (`pnpm install --force`) and see whether the kills stop. If not, options are TypeScript 5.x (plain JS) and running CLIs via Node type stripping instead of tsx; both are dependency or architecture changes, so ask Sanay.
   - 2026-11-19: ran `pnpm install --force` (no package changes, 43 reused). After that: typecheck 6/6 clean, no new tsc/esbuild crash reports; full suite 80/80 once; `test:main` 66/66 three more times. One `pnpm test` run before those stopped after 4 of 8 files with no error output kept, and I couldn't reproduce it. Likely memory pressure (8 GB, 2.8M pageouts, about 9 s worker startup, 90% of test time is TS transform). Watching it; if it recurs, capture the log and consider Vitest `isolate: false`.
   - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.

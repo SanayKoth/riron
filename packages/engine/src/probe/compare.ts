@@ -53,6 +53,8 @@ export interface ProbeResult {
     noisyFields?: string[];
     /** Last log lines of the new version during this probe. */
     log?: string[];
+    /** The first line of the new version's log during this probe that looks like an error. Evidence only. */
+    firstErrorLine?: string;
   };
 }
 
@@ -68,16 +70,31 @@ const LONG_RUN = /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])/g;
 const EPOCH_MS = /(?<![\d.])\d{13}(?![\d])/g;
 
 /**
+ * A long run is volatile only when it looks random: pure hex (at least one digit and one letter),
+ * or base64url with at least one uppercase letter, one lowercase letter and one digit. Readable
+ * slugs such as `my-first-blog-post-2024-final` stay as they are, because masking too much hides
+ * real changes, while masking too little is caught by the two reference runs (the field becomes
+ * noise, or the probe `noisy`). Known consequence: an all-lowercase random id such as a cuid
+ * (`clh3am8xk0000qwer1234abcd`) is not masked; a value that differs between the reference runs
+ * is learned as noise.
+ */
+function isVolatileRun(run: string): boolean {
+  const hasDigit = /\d/.test(run);
+  if (/^[0-9a-fA-F]+$/.test(run)) return hasDigit && /[a-fA-F]/.test(run);
+  return hasDigit && /[A-Z]/.test(run) && /[a-z]/.test(run);
+}
+
+/**
  * Replaces values that change on every run: RFC 1123 dates, ISO 8601 timestamps, UUIDs, hex or
- * base64url runs of 24+ characters that hold at least one digit and one letter, and 13-digit
- * epoch-millisecond numbers. A long plain word or identifier (no digit) is never replaced.
+ * base64url tokens of 24+ characters (see `isVolatileRun`), and 13-digit epoch-millisecond
+ * numbers. A long plain word, slug or identifier is never replaced.
  */
 export function replaceVolatile(text: string): string {
   return text
     .replace(RFC_1123, '<date>')
     .replace(ISO_TIMESTAMP, '<timestamp>')
     .replace(UUID, '<uuid>')
-    .replace(LONG_RUN, (run) => (/\d/.test(run) && /[A-Za-z]/.test(run) ? '<token>' : run))
+    .replace(LONG_RUN, (run) => (isVolatileRun(run) ? '<token>' : run))
     .replace(EPOCH_MS, '<epoch-ms>');
 }
 
@@ -116,6 +133,7 @@ export function normalize(observation: Observation, run: RunIdentity): Observati
   const own = replacerFor(run);
   const text = (value: string): string => replaceVolatile(own(value)).replace(/\r\n/g, '\n');
   const out: Observation = { ...observation, log: observation.log.map(text) };
+  if (observation.firstErrorLine !== undefined) out.firstErrorLine = text(observation.firstErrorLine);
   if (observation.body !== undefined) out.body = text(observation.body);
   if (observation.json !== undefined) out.json = normalizeJsonValue(observation.json, text);
   if (observation.headers?.location !== undefined) out.headers = { ...observation.headers, location: text(observation.headers.location) };
@@ -332,6 +350,7 @@ export function compareRun(refA: RunData, refB: RunData, next: RunData, options:
         reference: summarize(ra),
         next: summarize(rn),
         log: rn.log,
+        ...(rn.firstErrorLine === undefined ? {} : { firstErrorLine: rn.firstErrorLine }),
       });
       continue;
     }

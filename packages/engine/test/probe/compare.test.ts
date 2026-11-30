@@ -155,3 +155,51 @@ describe('verdicts', () => {
   });
   it('never compares durations', () => expect(verdictOf(ok(), ok(), { ...ok(), durationMs: 9999 }).verdict).toBe('same'));
 });
+
+describe('volatile tokens: only random-looking long runs are masked', () => {
+  it('leaves readable slugs and all-lowercase ids alone', () => {
+    for (const text of ['my-first-blog-post-2024-final', 'release-notes-2026-11-30-v2', 'clh3am8xk0000qwer1234abcd']) {
+      expect(replaceVolatile(`id ${text} end`)).toBe(`id ${text} end`);
+    }
+  });
+
+  it('masks pure hex ids in lowercase and uppercase', () => {
+    expect(replaceVolatile('sha 5d41402abc4b2a76b9719d911017c592 end')).toBe('sha <token> end');
+    expect(replaceVolatile('sha 5D41402ABC4B2A76B9719D911017C592 end')).toBe('sha <token> end');
+  });
+
+  it('masks mixed-case base64url tokens and every long JWT segment', () => {
+    expect(replaceVolatile('id V1StGXR8_Z5jdHi6B-myT2kLq end')).toBe('id <token> end');
+    expect(replaceVolatile('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9')).toBe('<token>');
+    const jwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+    expect(replaceVolatile(`Bearer ${jwt}`)).toBe('Bearer <token>.<token>.<token>');
+  });
+
+  it('keeps a hex-looking run that has no digit or no hex letter', () => {
+    expect(replaceVolatile('abcdefabcdefabcdefabcdefabcdef')).toBe('abcdefabcdefabcdefabcdefabcdef');
+  });
+});
+
+describe('first error line in evidence', () => {
+  const ok = (partial: Partial<Observation> = {}): Observation => jsonObs({ a: 1 }, partial);
+  const failing = (log: string[], firstErrorLine?: string): Observation =>
+    httpObs({ status: 500, log, ...(firstErrorLine === undefined ? {} : { firstErrorLine }) });
+
+  it('is normalized like the log lines', () => {
+    const r = identity(1);
+    const out = normalize(httpObs({ firstErrorLine: `Error: cannot open ${r.appRoot}/data.json for token a1b2c3d4e5f6a7b8c9d0e1f2a3b4` }), r);
+    expect(out.firstErrorLine).toBe('Error: cannot open <rundir>/data.json for token <token>');
+  });
+
+  it('is carried in the details of a new-failure, next to the log', () => {
+    const result = verdictOf(ok(), ok(), failing(['Error: planted regression', '    at f (x.js:1:1)'], 'Error: planted regression'));
+    expect(result.verdict).toBe('new-failure');
+    expect(result.details.firstErrorLine).toBe('Error: planted regression');
+    expect(result.details.log).toEqual(['Error: planted regression', '    at f (x.js:1:1)']);
+  });
+
+  it('is absent when the observation has none, and never changes a verdict', () => {
+    expect('firstErrorLine' in verdictOf(ok(), ok(), failing([])).details).toBe(false);
+    expect(verdictOf(ok(), ok(), ok({ firstErrorLine: 'Error: x' })).verdict).toBe('same');
+  });
+});

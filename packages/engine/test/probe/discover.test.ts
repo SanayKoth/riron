@@ -134,3 +134,32 @@ describe('discoverTargets: bins and union', () => {
     expect(union.bins[0]?.foundIn).toBe('both');
   });
 });
+
+describe('discoverTargets: test files are not probe targets', () => {
+  it('skips *.test.* and *.spec.* files, __tests__, and test/tests folders, but keeps a /test page in a Next.js router', () => {
+    const targets = discover({
+      'server.js': "app.get('/real', h);\n",
+      'server.test.js': "client.get('/fake-test-file', h);\n",
+      'api.spec.ts': "client.get('/fake-spec-file', h);\n",
+      '__tests__/client.js': "client.get('/fake-dunder', h);\n",
+      'test/helpers.js': "client.get('/fake-test-dir', h);\n",
+      'tests/e2e.js': "client.get('/fake-tests-dir', h);\n",
+      'src/deep/__tests__/x.js': "client.get('/fake-nested-dunder', h);\n",
+      'src/deep/test/y.js': "client.get('/fake-nested-test', h);\n",
+      'pages/test/index.tsx': 'export default function T() { return null; }\n',
+      'pages/about.test.tsx': 'export default function T() { return null; }\n',
+    });
+    expect(keys(targets)).toEqual(['GET /real']);
+    expect(targets.pages.map((p) => p.path)).toEqual(['/test']);
+  });
+
+  it('keeps test and tests folders inside app/, src/app/ and src/pages/', () => {
+    const page = 'export default function P() { return null; }\n';
+    const targets = discover({
+      'app/tests/page.tsx': page,
+      'src/app/test/page.tsx': page,
+      'src/pages/tests/index.tsx': page,
+    });
+    expect(targets.pages.map((p) => p.path).sort()).toEqual(['/test', '/tests']);
+  });
+});

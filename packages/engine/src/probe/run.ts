@@ -20,6 +20,8 @@ export interface Observation {
   durationMs: number;
   /** App log lines written while this probe ran (the last 50 at most). */
   log: string[];
+  /** The first error-looking line among all log lines written during this probe (before the cut to 50). */
+  firstErrorLine?: string;
   /** The app had ended (crashed or exited) after this probe. */
   appEnded?: boolean;
   error?: ObservationError;
@@ -160,9 +162,28 @@ export interface RunProbesResult {
   bindings: Binding[];
 }
 
-function lastLines(text: string): string[] {
+function logLines(text: string): string[] {
   if (text === '') return [];
-  return text.replace(/\n$/, '').split('\n').slice(-MAX_LOG_LINES);
+  return text.replace(/\n$/, '').split('\n');
+}
+
+export const MAX_ERROR_LINE_CHARS = 500;
+const ERROR_LINE = /^\s*(?:Uncaught\s+)?(?:[A-Za-z_$][\w$]*)?(?:Error|Exception)(?:\s*\[[^\]\n]*\])?:/;
+const STACK_FRAME = /^\s+at /;
+
+/**
+ * The line of a log that says what went wrong: the first line that looks like an error
+ * (`Error: x`, `TypeError: x`, `Uncaught MyAppError: x`, `Error [ERR_X]: x`); else the line just
+ * before the first stack frame (`    at ...`), when it is not blank; else `undefined`. Cut to 500
+ * characters.
+ */
+export function firstErrorLine(lines: string[]): string | undefined {
+  const cut = (line: string): string => (line.length > MAX_ERROR_LINE_CHARS ? line.slice(0, MAX_ERROR_LINE_CHARS) : line);
+  const direct = lines.find((line) => ERROR_LINE.test(line));
+  if (direct !== undefined) return cut(direct);
+  const frame = lines.findIndex((line) => STACK_FRAME.test(line));
+  const before = frame > 0 ? lines[frame - 1] : undefined;
+  return before !== undefined && before.trim() !== '' ? cut(before) : undefined;
 }
 
 async function readCapped(response: Response): Promise<{ text: string; truncated: boolean }> {
@@ -425,7 +446,10 @@ export async function runProbes(
       observation.appEnded = true;
     }
     const logAfter = handle.getLog();
-    observation.log = lastLines(logAfter.length >= logBefore ? logAfter.slice(logBefore) : logAfter);
+    const written = logLines(logAfter.length >= logBefore ? logAfter.slice(logBefore) : logAfter);
+    observation.log = written.slice(-MAX_LOG_LINES);
+    const errorLine = firstErrorLine(written);
+    if (errorLine !== undefined) observation.firstErrorLine = errorLine;
     observations.push(observation);
   }
   return { observations, bindings };

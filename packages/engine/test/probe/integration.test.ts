@@ -133,6 +133,51 @@ describe('differential run on a real git repo', () => {
     await expectCleanedUp(report, home);
   });
 
+  it('shows the first error line of a planted throw, even when the app logs more than 50 lines after it', async () => {
+    const repo = makeFixture();
+    const guarded = SERVER_JS.replace(
+      'return route.handler(req, res, params);',
+      "try { return route.handler(req, res, params); } catch (e) { console.error(e.stack); return send(res, 500, { error: 'boom' }); }",
+    ).replace(
+      'const USERS =',
+      `app.get('/boom', () => { throw new Error('planted regression'); });
+app.get('/boom-late', () => {
+  try { throw new Error('planted late regression'); } catch (e) { console.error(e.stack); }
+  for (let i = 0; i < 80; i++) console.log('noise line ' + i);
+  throw new Error('final');
+});
+const USERS =`,
+    );
+    writeRepoFile(repo, 'server.js', guarded);
+    const home = makeTempDir('riron-home-');
+    const probes: Probe[] = ['/boom', '/boom-late'].map((path) => ({ id: `file:${path}`, kind: 'http', source: 'file', request: { method: 'GET', path } }));
+
+    const { report } = await diff(repo, home, { probes });
+
+    expect(report.status).toBe('compared');
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:/boom', 'file:/boom-late']);
+    const [boom, late] = report.findings;
+    expect(String(boom?.evidence.firstErrorLine)).toContain('planted regression');
+    expect(String(late?.evidence.firstErrorLine)).toContain('planted late regression');
+    expect(String(late?.evidence.firstErrorLine)).not.toContain('final');
+    // the error line was before the last 50 log lines, which therefore do not show it
+    expect((late?.evidence.log as string[]).length).toBe(50);
+    expect((late?.evidence.log as string[]).join('\n')).not.toContain('planted late regression');
+    await expectCleanedUp(report, home);
+  });
+
+  it('puts the first error line of a start failure in the evidence', async () => {
+    const repo = makeFixture();
+    writeRepoFile(repo, 'server.js', `throw new Error('planted start failure');\n${SERVER_JS}`);
+    const home = makeTempDir('riron-home-');
+
+    const { report } = await diff(repo, home);
+
+    expect(report.status).toBe('new-version-fails-to-start');
+    expect(String(report.findings[0]?.evidence.firstErrorLine)).toBe('Error: planted start failure');
+    await expectCleanedUp(report, home);
+  });
+
   it('is could-not-verify, with the port-check reason, when the reference hard-codes its port', async () => {
     const hardPort = await pickFreePort();
     const repo = createRepo();

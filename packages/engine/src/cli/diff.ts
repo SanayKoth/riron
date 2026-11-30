@@ -55,6 +55,8 @@ function printReport(report: Report, path: string): void {
   for (const finding of report.findings) {
     const detail = finding.kind === 'new-version-fails-to-start' && report.reason !== undefined ? `${finding.summary}: ${report.reason}` : finding.summary;
     out(`  - [suspected, differential probe] ${detail}`);
+    const errorLine = finding.evidence.firstErrorLine;
+    if (typeof errorLine === 'string' && errorLine !== '') out(indent(`error: ${oneLine(errorLine)}`));
     if (finding.kind === 'new-version-fails-to-start') {
       const tail = finding.evidence.logTail;
       if (typeof tail === 'string' && tail !== '') out(indent(`last log lines:\n${lastLines(tail, LOG_LINES)}`));

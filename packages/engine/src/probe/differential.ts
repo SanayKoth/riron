@@ -13,7 +13,7 @@ import type { Probe } from './format.js';
 import { generateProbes } from './generate.js';
 import { writeInspection } from './report.js';
 import type { Finding, Report, ReportStatus, RunName, RunObservations, RunStart, RunTiming, WrittenReport } from './report.js';
-import { runIdentity, runProbes } from './run.js';
+import { firstErrorLine, runIdentity, runProbes } from './run.js';
 import type { Binding, Observation, RunIdentity } from './run.js';
 
 export const DEPENDENCIES_CHANGED_REASON = 'dependencies changed; installs are not run yet';
@@ -77,6 +77,12 @@ function startRecord(name: RunName, result: StartResult, pid: number): RunStart 
 function lastLine(text: string): string {
   const lines = text.trim().split('\n').filter((line) => line.trim() !== '');
   return lines.at(-1) ?? '';
+}
+
+/** `{ firstErrorLine }` when the start log has an error line, else nothing. */
+export function startErrorLine(logTail: string | undefined): { firstErrorLine?: string } {
+  const line = firstErrorLine((logTail ?? '').split('\n'));
+  return line === undefined ? {} : { firstErrorLine: line };
 }
 
 function describeStart(subject: string, start: RunStart): string {
@@ -342,6 +348,7 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
         ...(created.start.exitCode === undefined ? {} : { exitCode: created.start.exitCode }),
         ...(created.start.signal === undefined ? {} : { signal: created.start.signal }),
         logTail: created.start.logTail ?? '',
+        ...startErrorLine(created.start.logTail),
         referenceStarted: true,
       },
     };
