@@ -1,0 +1,145 @@
+import { randomBytes } from 'node:crypto';
+import { lstat, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import type { ProbeNoise, ProbeResult, Verdict } from './compare.js';
+import type { Probe } from './format.js';
+import type { Binding, Observation } from './run.js';
+
+export const INSPECTIONS_DIR = 'inspections';
+export const KEEP_INSPECTIONS = 20;
+export const INSPECTION_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+export type ReportStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start';
+export type RunName = 'reference-a' | 'reference-b' | 'new';
+
+/** A suspected finding. Never "confirmed": only the gate (Task 10) can confirm. */
+export interface Finding {
+  kind: 'new-failure' | 'new-version-fails-to-start';
+  evidenceLevel: 'differential probe';
+  label: 'suspected';
+  summary: string;
+  probeId?: string;
+  probe?: Probe;
+  evidence: Record<string, unknown>;
+}
+
+export interface RunStart {
+  name: RunName;
+  status: string;
+  runId: string;
+  port: number;
+  /** Pid of the app's main process (0 if it never started). It is gone when the report is written. */
+  pid: number;
+  reason?: string;
+  exitCode?: number | null;
+  signal?: string | null;
+  logTail?: string;
+  warnings: string[];
+}
+
+export interface RunTiming {
+  name: RunName;
+  startMs: number;
+  probeMs: number;
+  stopMs: number;
+  totalMs: number;
+}
+
+export interface Report {
+  status: ReportStatus;
+  reason?: string;
+  reference: { rev: string; treeId: string; exportDir: string };
+  next: { treeId: string; exportDir: string };
+  findings: Finding[];
+  results: { probeId: string; probe: Probe; verdict: Verdict; details: ProbeResult['details'] }[];
+  bindings: Binding[];
+  coverage: { probes: number; byVerdict: Partial<Record<Verdict, number>>; referenceNotFound: number };
+  timing: { runs: RunTiming[]; totalMs: number };
+  noiseSummary: { probesWithNoise: number; noise: ProbeNoise[] };
+  discovery: { routes: number; pages: number; bins: number };
+  runs: RunStart[];
+  warnings: string[];
+}
+
+export interface RunObservations {
+  name: RunName;
+  observations: Observation[];
+}
+
+/** 0: compared with no suspected findings (`changed` alone is still 0). 1: a suspected finding. 2: could not verify. */
+export function exitCodeFor(report: Pick<Report, 'status' | 'findings'>): 0 | 1 | 2 {
+  if (report.status === 'could-not-verify') return 2;
+  return report.findings.length > 0 ? 1 : 0;
+}
+
+/** `YYYYMMDDTHHMMSSZ-<8 hex>`: no colons, so it is a legal file name everywhere. */
+export function inspectionName(now: Date = new Date(), random: string = randomBytes(4).toString('hex')): string {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  return `${stamp}-${random}`;
+}
+
+export interface WrittenReport {
+  dir: string;
+  reportPath: string;
+  warnings: string[];
+}
+
+/**
+ * Deletes all but the newest `keep` inspection folders directly inside `projectDir` (newest by
+ * name, since the timestamp prefix sorts by time). Only folders whose names match the
+ * inspection pattern are touched; `protect` is never deleted. Errors become warnings.
+ */
+export async function applyRetention(projectDir: string, protect: string, keep: number = KEEP_INSPECTIONS): Promise<string[]> {
+  const warnings: string[] = [];
+  let names: string[];
+  try {
+    names = await readdir(projectDir);
+  } catch (error) {
+    return [`could not list ${projectDir}: ${(error as Error).message}`];
+  }
+  const folders: string[] = [];
+  for (const name of names) {
+    if (!INSPECTION_NAME.test(name)) continue;
+    try {
+      if ((await lstat(join(projectDir, name))).isDirectory()) folders.push(name);
+    } catch {
+      /* gone already */
+    }
+  }
+  folders.sort();
+  for (const name of folders.slice(0, Math.max(0, folders.length - keep))) {
+    if (name === protect) continue;
+    try {
+      await rm(join(projectDir, name), { recursive: true, force: true });
+    } catch (error) {
+      warnings.push(`could not delete the old inspection ${name}: ${(error as Error).message}`);
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Writes `report.json`, `probes.json` and `observations/<run>.json` into a new folder
+ * `<home>/inspections/<project>/<name>/`, then applies the retention rule.
+ */
+export async function writeInspection(options: {
+  home: string;
+  projectName: string;
+  report: Report;
+  probes: readonly Probe[];
+  observations: readonly RunObservations[];
+  now?: Date;
+  keep?: number;
+}): Promise<WrittenReport> {
+  const projectDir = join(resolve(options.home), INSPECTIONS_DIR, options.projectName);
+  const name = inspectionName(options.now);
+  const dir = join(projectDir, name);
+  await mkdir(join(dir, 'observations'), { recursive: true });
+  const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+  const reportPath = join(dir, 'report.json');
+  await writeFile(reportPath, json(options.report));
+  await writeFile(join(dir, 'probes.json'), json(options.probes));
+  for (const run of options.observations) await writeFile(join(dir, 'observations', `${run.name}.json`), json(run.observations));
+  const warnings = await applyRetention(projectDir, name, options.keep);
+  return { dir, reportPath, warnings };
+}

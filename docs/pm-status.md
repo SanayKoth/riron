@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-11-28. Read this first when picking up the project.
+Last updated: 2026-11-29. Read this first when picking up the project.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -29,7 +29,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 1 | Repo scaffold and snapshot module | Done: verified, committed 7b1f512, pushed to origin/main | 24 tests pass. Manual check done 2026-11-18 (see below) |
 | 2 | Hook receiver and settle detector | Done: verified, committed 147b96c, pushed; accepted with limitations | docs/tasks/task-02.md. See "Task 2 review" below |
 | 3 | Run harness | Done: verified, committed 0f8d729, pushed; accepted with limitations. Task 3b follow-ups accepted 2026-11-27, committed (approved 2026-11-28) | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
-| 4 | Probe format v0, generated probes and differential runner | Next | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
+| 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed (approved 2026-11-30). Task 4b follow-ups in progress | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
 | 5 | Evaluation corpus v0 | Planned | Two planted-bug Node apps, clean changes, scoring script |
 | 6 | Delegation spike (re-scoped 2026-11-27) | Planned | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
 | 7 | Fast checks and reference cache | Planned | |
@@ -146,6 +146,42 @@ Spec: docs/tasks/task-03b.md. Subagent (Sonnet) reported 183 tests. My own check
 - Deviation accepted: two old log-readiness fixtures now also listen on $PORT (needed under the new rule; assertions unchanged). Log readiness can take up to 500 ms longer.
 - Classification: **accepted.**
 
+## Task 4 manual check plan (2026-11-29)
+
+On `~/riron-playground-express`:
+1. **Clean baseline (from Sanay):** commit the current version, then with no working-tree changes run `diff` twice. Expected both times: every probe `same` or `noisy`, zero findings, zero changes, exit 0. Record for each run: probe count, number of noisy probes, total time.
+2. Plant an uncommitted regression and run `diff`. The regression should be a suspected finding, a changed-but-healthy response should show only as a change, and noise should be ignored. Check exit codes, the timing printout, and that the project is untouched (fingerprint).
+3. A dependency change gives `could-not-verify`. The inspection folder name has no colons. Retention keeps 20.
+
+## Task 4 review (2026-11-29)
+
+Subagent (Sonnet) reported 271 tests (198 main + 73 timing), no dependencies. My own checks:
+
+- Diff: new `src/probe/{format,discover,generate,run,compare,report,differential,index}.ts`, `src/reference/index.ts`, `src/diff/index.ts`, `src/cli/diff.ts`; tests in `test/probe/` and `test/helpers/probe-fixture.ts`; `package.json` scripts and `src/index.ts` exports. Lockfile unchanged. Read compare, report, differential, bindParams and reference in full.
+- Hard-rule greps clean: no shell or exec; the only new child-process user is `probe/run.ts` (CLI probes, argv, `process.execPath`); git only via `runGit`; writes only under `<home>/inspections/<project>/`. `exportReference` rejects revisions starting with `-` (no option injection).
+- My runs: typecheck 2/2 clean, tests 271/271 twice, no tsc/esbuild crash reports.
+
+Manual checks on `~/riron-playground-express` (Express 4, `npm run dev`), committed `a8ff27d` with added `/todos/:id` (ids `t-41`, `t-42`, plus a `servedAt` timestamp) and `/health` (`uptimeMs` and a random `requestId`):
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Uncommitted lockfile vs HEAD without one | Pass: "could not verify: dependencies changed; installs are not run yet", exit 2, no app started, 118 ms |
+| 2 | Clean baseline, run 1 (Sanay's check) | Pass: 7 probes, all `same`, 0 noisy, 0 findings, 0 changes, exit 0, total 2276 ms (runs 842, 507, 819 ms) |
+| 3 | Clean baseline, run 2 | Pass: 7 probes, all `same`, 0 noisy, 0 findings, 0 changes, exit 0, total 1623 ms (runs 533, 521, 508 ms) |
+| 4 | Noise and params in the baseline | Pass: `$.uptimeMs` learned as noise; `requestId` (UUID) and `servedAt` (ISO) normalized; HOME in `/env` normalized to `<rundir>`; `/todos/:id` bound to `t-41` from `GET /todos` (not the fallback) |
+| 5 | Planted: `/todos/:id` throws (500) and `/todos` hides an item | Pass: 1 suspected finding (GET /todos/:id 500 vs 200, app log attached, paths shown as `<rundir>`); 1 change (GET /todos array) listed separately; 5 same; exit 1; total 2083 ms |
+| 6 | Project untouched | Pass: git status, refs, worktrees, stash, `.git/index` hash and every file hash identical; no run dirs; no app processes |
+| 7 | Inspection folder names | Pass: e.g. `20261130T011704Z-69d8cdbc`, no colons |
+| 8 | Retention | Pass: 26 folders (22 fake) plus 1 new gave the newest 20; the 7 oldest fakes deleted; an unrelated file and folder untouched |
+
+Limitations carried forward:
+- **Token rule over-masks hyphenated slugs that contain a digit** (e.g. `my-first-blog-post-2024-final` becomes `<token>`), which can hide a real change. Decision for Sanay.
+- **Finding evidence shows the last log lines**, which for a stack trace are deep frames, not the error message ("planted regression" isn't visible). Show the first error line too (small follow-up).
+- Express scan matches any `<ident>.get('/x'` (client calls, test files), giving low-value probes; visible through `referenceNotFound`. Next.js: top-level folders only, no `export { x as GET }`.
+- Untested: Ctrl-C during a differential run; concurrency 3.
+- Platform: CLI probes use `detached` process groups (same as Task 3; M2 task 10).
+- Classification: **accepted with limitations.**
+
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
 Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
@@ -173,6 +209,8 @@ Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it
 - **Native binaries killed by macOS:** 7 crash reports on 2026-11-18 (`tsc` and `esbuild`), all "SIGKILL (Code Signature Invalid)", though the signatures verify. Affects `pnpm typecheck` and anything run through tsx (the `watch`, `snapshot` and `hooks-config` CLIs). Next step before Task 3: try a fresh reinstall (`pnpm install --force`) and see whether the kills stop. If not, options are TypeScript 5.x (plain JS) and running CLIs via Node type stripping instead of tsx; both are dependency or architecture changes, so ask Sanay.
   - 2026-11-19: ran `pnpm install --force` (no package changes, 43 reused). After that: typecheck 6/6 clean, no new tsc/esbuild crash reports; full suite 80/80 once; `test:main` 66/66 three more times. One `pnpm test` run before those stopped after 4 of 8 files with no error output kept, and I couldn't reproduce it. Likely memory pressure (8 GB, 2.8M pageouts, about 9 s worker startup, 90% of test time is TS transform). Watching it; if it recurs, capture the log and consider Vitest `isolate: false`.
   - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.
+  - 2026-11-28, after Sanay's restart: swap 580 MB (was 6.3 GB), 53% memory free, but disk still 98% full (5.2 GB free, then 4.8 GB). Two full cycles: typecheck passed once and was SIGKILLed once (crash report `tsc-2026-11-28-173919.ips`, "Taskgated Invalid Signature", killed 21 s into the run, responsible process Electron, i.e. the translocated VS Code). Tests 183/183 both times; worker startup still about 8 to 9 s. tsc alone: 6/6 clean. Not gone: it happens under load. Suspects: VS Code running translocated, and the nearly full disk. Next: move VS Code to /Applications and free disk to 20 GB or more; if kills continue, propose TypeScript 5.x (plain JS) for typecheck (a dependency change, needs approval).
+  - 2026-11-29: Sanay freed disk (14 GB free, 93%) and moved VS Code to /Applications (no longer translocated; still version 1.94.0, needs updating). Two full cycles: typecheck 2/2 clean, tests 183/183 twice, no new tsc/esbuild crash reports, no kills in the logs. Looks fixed; keep watching. Worker startup is still about 8 s per test file.
 
 ## Decisions log
 
@@ -197,6 +235,8 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 8. Rust and Tauri are deferred to a later "Riron for Mac" app (Milestone 4) with floating Rin on the same engine, for terminal-only users.
 9. Repo layout gains `apps/vscode-extension`, `apps/mac` (later), `apps/website`, `packages/ui` (React components and Rin's sprite player) and `services/relay` (Milestone 2). Folders are created only when a task needs them.
 
+- **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
+
 Earlier decisions:
 
 
@@ -205,7 +245,7 @@ Earlier decisions:
 - Playwright uses its version-pinned browser.
 - Node 24 LTS for development.
 - esbuild install script denied in pnpm-workspace.yaml.
-- docs/riron-plan.md is transcribed from the plan PDF (2026-11-18). Later decisions recorded here override it.
+- The plan's master copy is the Claude Doc; docs/riron-plan.md is a Markdown export of it. Later decisions recorded here override it.
 - Hook body limit 1 MB, not 256 KB (my call, 2026-11-18): `last_assistant_message` and expanded pasted prompts can exceed 256 KB, and a rejected prompt-submit would lose its cancel. One constant, easy to change.
 
 ## Pre-commit checks for Task 1 (2026-11-18)
@@ -216,12 +256,23 @@ Earlier decisions:
 - `.node-version` (24) added, approved.
 - Remote `origin` is github.com/SanayKoth/riron, reachable and empty.
 
+## Non-code work
+
+- Rin's final sprites (artist undecided)
+- Extension icon
+- Website (apps/website; see docs/riron-brand.md)
+
+## Test machines
+
+- **Sanay's Mac:** MacBook Air, 8 GB RAM, 8 cores, macOS 26.6.2. The primary development and Milestone 1 machine.
+- **Sanay's Windows PC (RTX 4060, i5-13400F, 16 GB RAM):** the Windows test machine for Milestone 2 task 10 (cross-platform pass) and the local-model test machine for Task 8. Exact GPU memory, free disk and Windows version to come.
+
 ## Open items for Sanay
 
 - Node 24: done 2026-11-18. fnm 1.39.0, Node v24.22.3 default, corepack enabled, pnpm 12.21.0, `pnpm install` up to date. I ran typecheck (clean) and tests (24/24) on Node 24 myself. The run took 92 s against 53 s on 25 (mostly transform time); re-time on the next run. Node 24 type stripping verified: a `.ts` file runs with no warning, about 55 ms startup. Note: my tool shell doesn't load .zshrc, so I run commands via `zsh -i -c`.
 
 - **SQLite storage choice (decide before storage is built):** checked 2026-11-27. `node:sqlite` (`DatabaseSync`, no native module) works on our Node 24.22.3 (SQLite 3.54.1, no experimental warning) and inside Cursor 3.29.9's runtime (Electron 43.8.4, Node 24.22.1, run with ELECTRON_RUN_AS_NODE). Current VS Code 1.148.0 (25 Nov 2026) pins Electron 43.8.10 and Node 24.22.1 (from its package.json `nativeBuild.target`, cgmanifest.json and .nvmrc at the 1.148.0 tag), so it should work there too; not yet run on 1.148 itself. It fails on old editors: Sanay's VS Code 1.94.0 (Electron 30.5.1, Node 20.16.0) has no `node:sqlite`. Options: (a) `node:sqlite` on the editor's Node, with a minimum editor version; (b) `node:sqlite` on a bundled Node 24 (works on any editor version, larger download); (c) a WASM SQLite build (a new dependency). Recommendation pending M2 task 1's runtime decision.
-- **Sanay's VS Code is 1.94.0 and can't update:** it runs translocated (from a temp copy, not /Applications). Move it into Applications.
+- **VS Code:** in /Applications now (no longer translocated), but still 1.94.0 (Electron 30, Node 20.16). Needs 1.148 or newer (Node 24.22.1).
 - Weekly hours (to turn the 20 to 25 week plan into dates).
 - ~~Monthly model spending cap~~: answered 2026-11-27 (relay ceiling $50/month; development uses free tiers that don't train on inputs).
 

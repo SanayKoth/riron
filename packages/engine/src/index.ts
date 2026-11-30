@@ -7,3 +7,6 @@ export { startWatch, projectFolderName } from './watch/index.js';
 export type { SettledOutcome, WatchEngine, WatchOptions } from './watch/index.js';
 export * from './hook/config.js';
 export * from './run/index.js';
+export * from './reference/index.js';
+export * from './probe/index.js';
+export * from './diff/index.js';
