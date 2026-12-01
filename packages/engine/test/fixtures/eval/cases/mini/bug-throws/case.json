@@ -1,0 +1,11 @@
+{
+  "id": "mini/bug-throws",
+  "app": "mini",
+  "type": "bug",
+  "description": "GET /items/:id reads item.title.trim(); items have no title, so it throws (500).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [{ "kind": "new-failure", "probe": { "kind": "http", "method": "GET", "path": "/items/:id" } }]
+  },
+  "tags": { "severity": "high", "category": "crash", "layer": "route", "probeType": "generated-http" }
+}

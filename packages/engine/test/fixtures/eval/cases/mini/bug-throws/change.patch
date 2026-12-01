@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 33a6168..80471f9 100644
+--- a/server.js
++++ b/server.js
+@@ -38,7 +38,7 @@ app.get('/items', (req, res) => {
+ app.get('/items/:id', (req, res, params) => {
+   const item = ITEMS.find((candidate) => candidate.id === params.id);
+   if (!item) return send(res, 404, { error: 'not found' });
+-  send(res, 200, item);
++  send(res, 200, { ...item, label: item.title.trim() });
+ });
+ 
+ http

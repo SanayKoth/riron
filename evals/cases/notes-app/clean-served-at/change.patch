@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index adc9e25..024bebb 100644
+--- a/server.js
++++ b/server.js
+@@ -21,7 +21,7 @@ app.get('/notes', async () => {
+ app.get('/notes/:slug', async (request, reply) => {
+   const note = store.get(request.params.slug);
+   if (note === undefined) return reply.code(404).send({ error: 'note not found' });
+-  return note;
++  return { ...note, servedAt: new Date().toISOString() };
+ });
+ 
+ app.post('/notes', async (request, reply) => {

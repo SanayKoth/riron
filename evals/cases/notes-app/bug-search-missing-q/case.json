@@ -1,0 +1,25 @@
+{
+  "id": "notes-app/bug-search-missing-q",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "GET /search calls request.query.q.toLowerCase() with no guard; without q it throws and answers 500 (it should return []).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/search"
+        }
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

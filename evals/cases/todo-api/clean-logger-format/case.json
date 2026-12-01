@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-logger-format",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "The request logger prints a different, longer line per request (timestamp, service name, duration, client address).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

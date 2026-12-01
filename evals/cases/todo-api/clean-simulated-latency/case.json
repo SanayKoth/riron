@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-simulated-latency",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "GET /todos waits 200 ms before responding (simulated database latency).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

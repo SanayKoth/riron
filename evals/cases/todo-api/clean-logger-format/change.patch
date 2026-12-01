@@ -1,0 +1,13 @@
+diff --git a/lib/logger.js b/lib/logger.js
+index b8c598a..315a84b 100644
+--- a/lib/logger.js
++++ b/lib/logger.js
+@@ -4,7 +4,7 @@
+ function requestLogger(req, res, next) {
+   const started = Date.now();
+   res.on('finish', () => {
+-    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`);
++    console.log(`${new Date().toISOString()} [todo-api] ${req.method} ${req.originalUrl} -> ${res.statusCode} (${Date.now() - started} ms) from ${req.ip}`);
+   });
+   next();
+ }

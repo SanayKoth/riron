@@ -1,0 +1,13 @@
+diff --git a/bin/notes.js b/bin/notes.js
+index e10e1a3..863ea75 100644
+--- a/bin/notes.js
++++ b/bin/notes.js
+@@ -19,7 +19,7 @@ function readVersion() {
+ 
+ function list() {
+   for (const note of store.all()) {
+-    const primary = note.tags[0]?.toUpperCase() ?? '-';
++    const primary = note.tags[0].toUpperCase();
+     console.log(`[${primary}] ${note.slug}  ${note.title}`);
+   }
+ }

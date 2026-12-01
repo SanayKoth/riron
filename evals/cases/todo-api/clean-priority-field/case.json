@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-priority-field",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "Every todo gains priority: 'normal' in responses.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

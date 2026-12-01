@@ -1,0 +1,26 @@
+{
+  "id": "notes-app/bug-response-schema-drops-tags",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "A Fastify response schema is added for GET /notes that does not list tags; Fastify silently drops the field. Status stays 200.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/notes"
+        },
+        "note": "tags are missing from every note"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "wrong-result",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

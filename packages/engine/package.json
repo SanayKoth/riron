@@ -15,13 +15,15 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm run test:main && pnpm run test:timing",
-    "test:main": "vitest run --exclude test/hook/forwarder.test.ts --exclude test/watch/integration.test.ts --exclude test/run/harness.test.ts --exclude test/run/reaper.test.ts --exclude test/run/integration.test.ts --exclude test/run/cli.test.ts --exclude test/probe/integration.test.ts --exclude test/probe/cli.test.ts --exclude test/probe/run.test.ts",
-    "test:timing": "vitest run --no-file-parallelism test/hook/forwarder.test.ts test/watch/integration.test.ts test/run/harness.test.ts test/run/reaper.test.ts test/run/integration.test.ts test/run/cli.test.ts test/probe/integration.test.ts test/probe/cli.test.ts test/probe/run.test.ts",
+    "test:main": "vitest run --exclude test/hook/forwarder.test.ts --exclude test/watch/integration.test.ts --exclude test/run/harness.test.ts --exclude test/run/reaper.test.ts --exclude test/run/integration.test.ts --exclude test/run/cli.test.ts --exclude test/probe/integration.test.ts --exclude test/probe/cli.test.ts --exclude test/probe/run.test.ts --exclude test/eval/runner.test.ts --exclude test/eval/cli.test.ts",
+    "test:timing": "vitest run --no-file-parallelism test/hook/forwarder.test.ts test/watch/integration.test.ts test/run/harness.test.ts test/run/reaper.test.ts test/run/integration.test.ts test/run/cli.test.ts test/probe/integration.test.ts test/probe/cli.test.ts test/probe/run.test.ts test/eval/runner.test.ts test/eval/cli.test.ts",
     "snapshot": "tsx src/cli/snapshot.ts",
     "watch": "tsx src/cli/watch.ts",
     "hooks-config": "tsx src/cli/hooks-config.ts",
     "run": "tsx src/cli/run.ts",
-    "diff": "tsx src/cli/diff.ts"
+    "diff": "tsx src/cli/diff.ts",
+    "eval": "tsx src/cli/eval.ts",
+    "eval:score": "tsx src/cli/eval.ts score"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

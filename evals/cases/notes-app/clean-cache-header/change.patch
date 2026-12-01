@@ -1,0 +1,14 @@
+diff --git a/server.js b/server.js
+index adc9e25..788e1c3 100644
+--- a/server.js
++++ b/server.js
+@@ -11,7 +11,8 @@ await app.register(headersPlugin);
+ 
+ app.get('/health', async () => ({ status: 'ok' }));
+ 
+-app.get('/notes', async () => {
++app.get('/notes', async (request, reply) => {
++  reply.header('cache-control', 'max-age=60');
+   return store
+     .all()
+     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

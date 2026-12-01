@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-stricter-validation",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "POST /todos without a title now answers 422 with a clearer message (it was 400).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

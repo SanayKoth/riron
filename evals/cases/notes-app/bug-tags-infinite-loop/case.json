@@ -1,0 +1,26 @@
+{
+  "id": "notes-app/bug-tags-infinite-loop",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "GET /tags walks each note with a while loop that only advances for real tags; a note with no tags loops forever and, being synchronous, blocks the whole server.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/tags"
+        }
+      }
+    ],
+    "alsoValid": "any"
+  },
+  "tags": {
+    "severity": "high",
+    "category": "hang",
+    "layer": "data",
+    "probeType": "generated-http"
+  }
+}

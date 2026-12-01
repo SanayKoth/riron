@@ -1,0 +1,13 @@
+diff --git a/bin/notes.js b/bin/notes.js
+index e10e1a3..d535fc4 100644
+--- a/bin/notes.js
++++ b/bin/notes.js
+@@ -13,7 +13,7 @@ Usage:
+ `;
+ 
+ function readVersion() {
+-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
++  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+   return pkg.version;
+ }
+ 

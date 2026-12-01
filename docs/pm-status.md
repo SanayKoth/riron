@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-11-29. Read this first when picking up the project.
+Last updated: 2026-11-30. Read this first when picking up the project.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -31,7 +31,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 3 | Run harness | Done: verified, committed 0f8d729, pushed; accepted with limitations. Task 3b follow-ups accepted 2026-11-27, committed (approved 2026-11-28) | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
 | 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed `3d057d8` (approved 2026-11-30) | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
 | 4b | Task 4 follow-ups: token rule, first error line in evidence, discovery skips test files (`docs/tasks/task-04b.md`) | Accepted; Verified; committed (approved 2026-11-30) | Ctrl-C manual check passed with no code change; `--concurrency` above 1 stays untested |
-| 5 | Evaluation corpus v0 | Planned | Two planted-bug Node apps, clean changes, scoring script |
+| 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified 2026-11-30; awaiting commit approval | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
 | 6 | Delegation spike (re-scoped 2026-11-27) | Planned | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
 | 7 | Fast checks and reference cache | Planned | |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
@@ -214,6 +214,38 @@ Accepted deviation: the extra exported helper `startErrorLine` in `differential.
 
 Small note (no action): the error-line pattern also matches a log line such as `lastError: null` (an identifier ending in "Error", then a colon). It only affects which line is shown as evidence.
 
+## Session resume after the repo move (2026-11-30)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | `git status` | Clean at `1cd5df2` |
+| 2 | Regenerated hooks-config for `~/riron-playground` | Only the forwarder path changed (`~/Desktop/projects/riron/...` to `~/projects/riron/...`); old file backed up first |
+| 3 | Hooks fire (real `claude -p`, Claude Code 2.1.332, engine `watch --quiet-ms 3000`) | Pass: prompt-submit, stop, settling, settled, snapshot exported; Claude exit 0 in 4.8 s; nothing new in hook-errors.log; playground files and `.git/index` unchanged. SubagentStop not exercised this time |
+| 4 | Typecheck and tests | Pass: typecheck clean; 290/290 (215 main + 75 timing); no tsc or esbuild crash reports |
+
+## Task 5 review (2026-11-30)
+
+Subagent (Sonnet) reported 342 tests (252 main + 90 timing), and applied the mid-task path-matching update. My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | Tracked changes: `.gitignore` (one line), engine `package.json` (scripts only). New: `src/eval/{types,case,corpus,score,deps,runner,index}.ts`, `src/cli/eval.ts`, `test/eval/*` (4 files), `test/fixtures/eval/`, `evals/` (2 apps, 42 cases). `pnpm-lock.yaml` unchanged; corpus-app `node_modules` gitignored |
+| 2 | Code review | Read runner, deps and scorer in full. Temp copies removed in `finally`; git identity via `-c`; output only under RIRON_HOME. Matching follows the spec: `"kind": "any"` needs a probe; the probe side uses `sentPath` from `report.bindings`. Bindings come from reference A and are reused by B and new (`differential.ts`), so `sentPath` is exact. Precision prints `n/a` with no findings |
+| 3 | Hard-rule greps | Pass: git only through `runGit`; one `execFile` (npm, argv, `--ignore-scripts`); no shell, exec or spawn |
+| 4 | Typecheck and tests, twice | Pass: typecheck 2/2; 342/342 both times (252 + 90); existing tests unedited; no crash reports |
+| 5 | Read every patch (40) and the case files | All match the descriptions; plausible agent mistakes and deliberate clean changes. Expectations match the amended spec |
+| 6 | Full corpus, twice | Identical per-case outcomes and findings. 42 inspections; precision 15/15; false positives 0/42 (22 clean runs); recall 11/20 = 55 %; could-not-verify 0. About 153 s per run |
+| 7 | Misses explained | The 4 `missed` are exactly the needs-custom-probe bugs; the 5 `change-only` are the wrong-result, input-handling and done-count bugs (a 200 with the wrong body is only `changed`). No needs-custom-probe bug was caught, so the "caught for the right reason" check had nothing to examine |
+| 8 | needs-custom-probe bugs by hand | Pass: unknown id `t-999` 500 (known id 200); DELETE `t-42` 204 leaves only `t-41`; POST with an existing slug 201 and overwrites; `notes list` exit 1 (`--help` exit 0) |
+| 9 | Untouched and leftovers | `evals/` byte-identical after the runs; no `riron-eval-*` temp folders, no run folders, no app processes |
+| 10 | Ctrl-C (the subagent only read the code) | Pass: SIGINT to the process group mid-run; "riron eval: interrupted", exit 2; no app processes, temp copies or run folders left |
+
+Accepted deviations: recipes use `startTimeoutMs: 15000` (keeps the hang cases short); a base-app guard in `todo-api` `store.create` so `bug-post-no-validation` gives 201, not a crash; empty `alsoValid` omitted; `eval:score` prints but doesn't rewrite `score.json`.
+
+Read with care: 0 false positives in 22 clean runs is a small sample (it doesn't rule out a real rate of several percent), and the corpus was written by us, so 55 % recall is not a product number. Engine limits it shows: mounted routers and Fastify prefixes aren't resolved (refactor cases show `only-in-new`/`only-in-reference`, no findings); wrong 200 responses can't be judged until Task 8.
+
+Classification: **accepted.**
+
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
 Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
@@ -238,7 +270,7 @@ Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it
 
 ## Follow-ups
 
-- **Repo on iCloud Desktop (2026-11-30):** the first Task 4 commit failed with "index.lock write error: Operation timed out". The retry worked and `git fsck` was clean. `~/Desktop` is an iCloud file-provider folder, and syncing or offloading can stall file writes. Suggest moving the repo out of Desktop (e.g. `~/projects/riron`), or turning off Desktop & Documents sync. Sanay's call.
+- ~~**Repo on iCloud Desktop (2026-11-30)**~~: done. Repo moved to `~/projects/riron` on 2026-11-30 (out of iCloud). The commit had failed with "index.lock write error: Operation timed out"; the retry worked and `git fsck` was clean.
 - **Native binaries killed by macOS:** 7 crash reports on 2026-11-18 (`tsc` and `esbuild`), all "SIGKILL (Code Signature Invalid)", though the signatures verify. Affects `pnpm typecheck` and anything run through tsx (the `watch`, `snapshot` and `hooks-config` CLIs). Next step before Task 3: try a fresh reinstall (`pnpm install --force`) and see whether the kills stop. If not, options are TypeScript 5.x (plain JS) and running CLIs via Node type stripping instead of tsx; both are dependency or architecture changes, so ask Sanay.
   - 2026-11-19: ran `pnpm install --force` (no package changes, 43 reused). After that: typecheck 6/6 clean, no new tsc/esbuild crash reports; full suite 80/80 once; `test:main` 66/66 three more times. One `pnpm test` run before those stopped after 4 of 8 files with no error output kept, and I couldn't reproduce it. Likely memory pressure (8 GB, 2.8M pageouts, about 9 s worker startup, 90% of test time is TS transform). Watching it; if it recurs, capture the log and consider Vitest `isolate: false`.
   - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.
@@ -268,6 +300,7 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 8. Rust and Tauri are deferred to a later "Riron for Mac" app (Milestone 4) with floating Rin on the same engine, for terminal-only users.
 9. Repo layout gains `apps/vscode-extension`, `apps/mac` (later), `apps/website`, `packages/ui` (React components and Rin's sprite player) and `services/relay` (Milestone 2). Folders are created only when a task needs them.
 
+- **Task 5 decisions (2026-11-30, from Sanay):** corpus apps may use Express 4 and Fastify 5, pinned in their own lockfiles (no Riron dependency change); eval code lives in `packages/engine/src/eval/`; v0 reports suspected precision and suspected false positives per 100 inspections, with the confirmed KPIs printed as `n/a` until the gate (Task 10). Spec amendments: hang and crash cases accept side-effect findings (`alsoValid: "any"`), `"kind": "any"` for wrong-result, input-handling and data-integrity bugs, needs-custom-probe bugs name the revealing request, and the summary prints completed clean runs next to the false-positive rate.
 - **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
 
 Earlier decisions:

@@ -1,0 +1,75 @@
+diff --git a/lib/text.js b/lib/text.js
+index 114f586..8601e16 100644
+--- a/lib/text.js
++++ b/lib/text.js
+@@ -1,6 +1,10 @@
+ // Text helpers shared by the server and the command line tool.
+ 
+-/** "Meeting Notes, 24 November!" -> "meeting-notes-24-november" */
++/**
++ * Turns free text into a URL-safe slug.
++ * @param {string} text
++ * @returns {string} for example "Meeting Notes, 24 November!" gives "meeting-notes-24-november"
++ */
+ export function slugify(text) {
+   return String(text)
+     .toLowerCase()
+@@ -9,11 +13,16 @@ export function slugify(text) {
+     .replace(/^-+|-+$/g, '');
+ }
+ 
+-/** The first `max` characters of `text`, cut at a word boundary. */
++/**
++ * The first `max` characters of `text`, cut at a word boundary.
++ * @param {string} text
++ * @param {number} [max]
++ * @returns {string}
++ */
+ export function excerpt(text, max = 60) {
+   const clean = String(text).replace(/\s+/g, ' ').trim();
+   if (clean.length <= max) return clean;
+-  const cut = clean.slice(0, max);
+-  const lastSpace = cut.lastIndexOf(' ');
+-  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`;
++  const head = clean.slice(0, max);
++  const lastSpace = head.lastIndexOf(' ');
++  return `${(lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd()}...`;
+ }
+diff --git a/server.js b/server.js
+index adc9e25..bc2c183 100644
+--- a/server.js
++++ b/server.js
+@@ -43,22 +43,27 @@ app.post('/notes', async (request, reply) => {
+   return reply.code(201).send(note);
+ });
+ 
++/**
++ * Case-insensitive search over title, body and tags. Without a `q` query parameter it returns [].
++ * @param {import('fastify').FastifyRequest} request
++ */
+ app.get('/search', async (request) => {
+-  const q = (request.query.q ?? '').toLowerCase();
+-  if (q === '') return [];
++  const needle = (request.query.q ?? '').toLowerCase();
++  if (needle === '') return [];
+   return store
+     .all()
+-    .filter((note) => `${note.title} ${note.body} ${note.tags.join(' ')}`.toLowerCase().includes(q))
++    .filter((note) => `${note.title} ${note.body} ${note.tags.join(' ')}`.toLowerCase().includes(needle))
+     .map(({ slug, title }) => ({ slug, title }));
+ });
+ 
++/** How many notes use each tag; notes without tags are counted as "(untagged)". */
+ app.get('/tags', async () => {
+-  const counts = new Map();
++  const tally = new Map();
+   for (const note of store.all()) {
+     const names = note.tags.length > 0 ? note.tags : ['(untagged)'];
+-    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
++    for (const name of names) tally.set(name, (tally.get(name) ?? 0) + 1);
+   }
+-  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => a.tag.localeCompare(b.tag));
++  return [...tally].map(([tag, count]) => ({ tag, count })).sort((a, b) => a.tag.localeCompare(b.tag));
+ });
+ 
+ await app.listen({ port, host });

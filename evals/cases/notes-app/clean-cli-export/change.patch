@@ -1,0 +1,33 @@
+diff --git a/bin/notes.js b/bin/notes.js
+index e10e1a3..db18b08 100644
+--- a/bin/notes.js
++++ b/bin/notes.js
+@@ -10,6 +10,7 @@ Usage:
+   notes --version        show the version
+   notes list             list every note
+   notes show <slug>      show one note
++  notes export           print every note as JSON
+ `;
+ 
+ function readVersion() {
+@@ -34,6 +35,10 @@ function show(rawSlug) {
+   console.log(excerpt(note.body, 200));
+ }
+ 
++function exportNotes() {
++  console.log(JSON.stringify(store.all(), null, 2));
++}
++
+ function main(args) {
+   const [command, ...rest] = args;
+   switch (command) {
+@@ -52,6 +57,9 @@ function main(args) {
+     case 'show':
+       show(rest[0]);
+       return;
++    case 'export':
++      exportNotes();
++      return;
+     default:
+       throw new Error(`unknown command "${command}"; try --help`);
+   }

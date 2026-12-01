@@ -1,0 +1,12 @@
+diff --git a/server.js b/server.js
+index adc9e25..dfa5d1b 100644
+--- a/server.js
++++ b/server.js
+@@ -31,7 +31,6 @@ app.post('/notes', async (request, reply) => {
+   }
+   const noteSlug = slugify(slug ?? title);
+   if (noteSlug === '') return reply.code(400).send({ error: 'could not make a slug from that title' });
+-  if (store.has(noteSlug)) return reply.code(409).send({ error: `a note called "${noteSlug}" already exists` });
+   const note = store.add({
+     slug: noteSlug,
+     title: title.trim(),

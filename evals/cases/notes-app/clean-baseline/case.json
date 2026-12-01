@@ -1,0 +1,7 @@
+{
+  "id": "notes-app/clean-baseline",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "No change at all. The base app compared with itself must produce no findings and no changed probes.",
+  "expect": { "outcome": "no-finding" }
+}

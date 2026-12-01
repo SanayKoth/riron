@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-slug-field",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "Every todo gains a readable slug such as buy-milk-2026-11-30-weekly (title, creation date and repeat).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

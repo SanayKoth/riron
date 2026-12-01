@@ -1,0 +1,23 @@
+diff --git a/lib/logger.js b/lib/logger.js
+index b8c598a..948e206 100644
+--- a/lib/logger.js
++++ b/lib/logger.js
+@@ -1,12 +1,13 @@
+ 'use strict';
+ 
++function formatLine(req, res, started) {
++  return `${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`;
++}
++
+ // Logs one line per finished request.
+-function requestLogger(req, res, next) {
++function requestLogger(req, res) {
+   const started = Date.now();
+-  res.on('finish', () => {
+-    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - started}ms`);
+-  });
+-  next();
++  res.on('finish', () => console.log(formatLine(req, res, started)));
+ }
+ 
+ module.exports = { requestLogger };

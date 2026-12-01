@@ -1,0 +1,7 @@
+{
+  "id": "mini/clean-timestamp",
+  "app": "mini",
+  "type": "clean",
+  "description": "/health adds a checkedAt timestamp.",
+  "expect": { "outcome": "no-finding" }
+}

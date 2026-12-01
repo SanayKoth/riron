@@ -1,0 +1,14 @@
+diff --git a/lib/store.js b/lib/store.js
+index 81224db..315bdba 100644
+--- a/lib/store.js
++++ b/lib/store.js
+@@ -47,7 +47,8 @@ function stats() {
+   for (let i = 0; i < todos.length; i++) {
+     if (todos[i].done) done += 1;
+   }
+-  return { total: todos.length, done, open: todos.length - done };
++  const urgent = todos.filter((t) => t.tags.includes('urgent')).length;
++  return { total: todos.length, done, open: todos.length - done, urgent };
+ }
+ 
+ module.exports = { list, get, create, update, remove, stats };

@@ -1,0 +1,7 @@
+{
+  "id": "mini/clean-baseline",
+  "app": "mini",
+  "type": "clean",
+  "description": "No change.",
+  "expect": { "outcome": "no-finding" }
+}

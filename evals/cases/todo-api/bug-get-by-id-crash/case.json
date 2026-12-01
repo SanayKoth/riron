@@ -1,0 +1,25 @@
+{
+  "id": "todo-api/bug-get-by-id-crash",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "GET /todos/:id reads todo.name.trim() after a field rename; todos have no name, so it throws (500).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/todos/:id"
+        }
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

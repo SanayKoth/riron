@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-remove-stats",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "GET /stats is deliberately removed (deprecated; it answers 404 in the new version).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

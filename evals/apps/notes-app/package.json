@@ -1,0 +1,17 @@
+{
+  "name": "notes-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Small Fastify notes service with a CLI, used as a base app in the Riron evaluation corpus.",
+  "main": "server.js",
+  "bin": {
+    "notes": "bin/notes.js"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "fastify": "5.12.8"
+  }
+}

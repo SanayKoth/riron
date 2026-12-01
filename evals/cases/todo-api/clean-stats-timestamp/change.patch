@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 9008fc0..db2ca7f 100644
+--- a/server.js
++++ b/server.js
+@@ -44,7 +44,7 @@ app.delete('/todos/:id', (req, res) => {
+ });
+ 
+ app.get('/stats', (req, res) => {
+-  res.json(store.stats());
++  res.json({ ...store.stats(), generatedAt: new Date().toISOString() });
+ });
+ 
+ app.use(errorHandler);

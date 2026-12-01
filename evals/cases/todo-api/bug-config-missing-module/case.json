@@ -1,0 +1,20 @@
+{
+  "id": "todo-api/bug-config-missing-module",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "server.js requires './lib/settings', but the file is still lib/config.js; the app crashes at startup (MODULE_NOT_FOUND).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-version-fails-to-start"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "startup",
+    "layer": "startup",
+    "probeType": "startup"
+  }
+}

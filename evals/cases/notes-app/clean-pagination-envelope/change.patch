@@ -1,0 +1,17 @@
+diff --git a/server.js b/server.js
+index adc9e25..b1e5382 100644
+--- a/server.js
++++ b/server.js
+@@ -12,10 +12,11 @@ await app.register(headersPlugin);
+ app.get('/health', async () => ({ status: 'ok' }));
+ 
+ app.get('/notes', async () => {
+-  return store
++  const items = store
+     .all()
+     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+     .map(({ slug, title, tags, createdAt }) => ({ slug, title, tags, createdAt }));
++  return { items, total: items.length };
+ });
+ 
+ app.get('/notes/:slug', async (request, reply) => {

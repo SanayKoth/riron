@@ -1,0 +1,7 @@
+{
+  "id": "todo-api/clean-baseline",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "No change at all. The base app compared with itself must produce no findings and no changed probes.",
+  "expect": { "outcome": "no-finding" }
+}

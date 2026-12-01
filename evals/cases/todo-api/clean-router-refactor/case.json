@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-router-refactor",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "The todo handlers move to routes/todos.js and are mounted with app.use('/todos', router); behaviour is identical.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

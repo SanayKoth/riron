@@ -1,0 +1,10 @@
+{
+  "version": "fixture",
+  "apps": [
+    {
+      "name": "mini",
+      "dir": "apps/mini",
+      "recipe": { "command": ["node", "server.js"], "ready": { "kind": "http", "path": "/health" }, "startTimeoutMs": 15000 }
+    }
+  ]
+}

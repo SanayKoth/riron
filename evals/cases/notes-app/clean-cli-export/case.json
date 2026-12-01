@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-cli-export",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "Adds a notes export subcommand that prints every note as JSON.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "notes-app/bug-version-wrong-path",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "notes --version reads '../../package.json' (the wrong relative path), fails and exits 1.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "cli",
+          "bin": "notes",
+          "args": [
+            "--version"
+          ]
+        }
+      }
+    ]
+  },
+  "tags": {
+    "severity": "low",
+    "category": "crash",
+    "layer": "cli",
+    "probeType": "generated-cli"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-health-request-id",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "/health adds a requestId (crypto.randomUUID()).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

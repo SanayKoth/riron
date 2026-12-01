@@ -1,0 +1,26 @@
+{
+  "id": "notes-app/bug-list-order-reversed",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "The GET /notes sort comparator is flipped: the list is oldest-first instead of newest-first. Status 200.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/notes"
+        },
+        "note": "the order of the list is reversed"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "low",
+    "category": "wrong-result",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

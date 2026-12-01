@@ -1,0 +1,28 @@
+{
+  "id": "notes-app/bug-cli-list-empty-tags",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "notes list reads tags[0].toUpperCase() without a guard; the note with an empty tags array makes the command crash (exit 1).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "cli",
+          "bin": "notes",
+          "args": [
+            "list"
+          ]
+        },
+        "note": "notes list, exactly"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "crash",
+    "layer": "cli",
+    "probeType": "needs-custom-probe"
+  }
+}

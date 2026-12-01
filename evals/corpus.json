@@ -1,0 +1,23 @@
+{
+  "version": "v0",
+  "apps": [
+    {
+      "name": "todo-api",
+      "dir": "apps/todo-api",
+      "recipe": {
+        "command": ["node", "server.js"],
+        "ready": { "kind": "http", "path": "/health" },
+        "startTimeoutMs": 15000
+      }
+    },
+    {
+      "name": "notes-app",
+      "dir": "apps/notes-app",
+      "recipe": {
+        "command": ["node", "server.js"],
+        "ready": { "kind": "http", "path": "/health" },
+        "startTimeoutMs": 15000
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-new-route",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "Adds GET /notes/:slug/raw, which returns the note body as plain text.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

@@ -1,0 +1,14 @@
+diff --git a/server.js b/server.js
+index 9008fc0..f9647a4 100644
+--- a/server.js
++++ b/server.js
+@@ -14,7 +14,8 @@ app.get('/health', (req, res) => {
+   res.json({ status: 'ok' });
+ });
+ 
+-app.get('/todos', (req, res) => {
++app.get('/todos', async (req, res) => {
++  await new Promise((resolve) => setTimeout(resolve, 200)); // simulated database latency
+   res.json(store.list());
+ });
+ 

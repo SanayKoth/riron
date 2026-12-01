@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-cache-header",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "GET /notes adds a 'cache-control: max-age=60' response header.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

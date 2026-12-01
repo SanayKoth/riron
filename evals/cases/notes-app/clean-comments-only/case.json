@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-comments-only",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "JSDoc comments and local variable renames only; no behaviour change.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

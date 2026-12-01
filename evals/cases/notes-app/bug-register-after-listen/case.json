@@ -1,0 +1,21 @@
+{
+  "id": "notes-app/bug-register-after-listen",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "The headers plugin registration is moved below listen(); Fastify refuses to register a plugin on a listening instance and startup throws.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-version-fails-to-start"
+      }
+    ],
+    "alsoValid": "any"
+  },
+  "tags": {
+    "severity": "high",
+    "category": "startup",
+    "layer": "startup",
+    "probeType": "startup"
+  }
+}

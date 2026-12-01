@@ -1,0 +1,25 @@
+{
+  "id": "notes-app/bug-slug-json-parse",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "GET /notes/:slug calls JSON.parse(note.meta); meta is already an object, so it throws and the route answers 500.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/notes/:slug"
+        }
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

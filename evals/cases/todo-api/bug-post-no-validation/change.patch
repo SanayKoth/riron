@@ -1,0 +1,14 @@
+diff --git a/server.js b/server.js
+index 9008fc0..de5da00 100644
+--- a/server.js
++++ b/server.js
+@@ -26,9 +26,6 @@ app.get('/todos/:id', (req, res) => {
+ 
+ app.post('/todos', (req, res) => {
+   const title = req.body && req.body.title;
+-  if (typeof title !== 'string' || title.trim() === '') {
+-    return res.status(400).json({ error: 'title is required' });
+-  }
+   res.status(201).json(store.create({ title }));
+ });
+ 

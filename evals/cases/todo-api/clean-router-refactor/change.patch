@@ -1,0 +1,91 @@
+diff --git a/routes/todos.js b/routes/todos.js
+new file mode 100644
+index 0000000..67816de
+--- /dev/null
++++ b/routes/todos.js
+@@ -0,0 +1,37 @@
++'use strict';
++
++const express = require('express');
++const store = require('../lib/store');
++
++const router = express.Router();
++
++router.get('/', (req, res) => {
++  res.json(store.list());
++});
++
++router.get('/:id', (req, res) => {
++  const todo = store.get(req.params.id);
++  if (!todo) return res.status(404).json({ error: 'todo not found' });
++  res.json(todo);
++});
++
++router.post('/', (req, res) => {
++  const title = req.body && req.body.title;
++  if (typeof title !== 'string' || title.trim() === '') {
++    return res.status(400).json({ error: 'title is required' });
++  }
++  res.status(201).json(store.create({ title }));
++});
++
++router.patch('/:id', (req, res) => {
++  const todo = store.update(req.params.id, req.body || {});
++  if (!todo) return res.status(404).json({ error: 'todo not found' });
++  res.json(todo);
++});
++
++router.delete('/:id', (req, res) => {
++  if (!store.remove(req.params.id)) return res.status(404).json({ error: 'todo not found' });
++  res.status(204).end();
++});
++
++module.exports = router;
+diff --git a/server.js b/server.js
+index 9008fc0..5fa7140 100644
+--- a/server.js
++++ b/server.js
+@@ -3,6 +3,7 @@
+ const express = require('express');
+ const config = require('./lib/config');
+ const store = require('./lib/store');
++const todosRouter = require('./routes/todos');
+ const { requestLogger } = require('./lib/logger');
+ const { errorHandler } = require('./lib/errors');
+ 
+@@ -14,34 +15,7 @@ app.get('/health', (req, res) => {
+   res.json({ status: 'ok' });
+ });
+ 
+-app.get('/todos', (req, res) => {
+-  res.json(store.list());
+-});
+-
+-app.get('/todos/:id', (req, res) => {
+-  const todo = store.get(req.params.id);
+-  if (!todo) return res.status(404).json({ error: 'todo not found' });
+-  res.json(todo);
+-});
+-
+-app.post('/todos', (req, res) => {
+-  const title = req.body && req.body.title;
+-  if (typeof title !== 'string' || title.trim() === '') {
+-    return res.status(400).json({ error: 'title is required' });
+-  }
+-  res.status(201).json(store.create({ title }));
+-});
+-
+-app.patch('/todos/:id', (req, res) => {
+-  const todo = store.update(req.params.id, req.body || {});
+-  if (!todo) return res.status(404).json({ error: 'todo not found' });
+-  res.json(todo);
+-});
+-
+-app.delete('/todos/:id', (req, res) => {
+-  if (!store.remove(req.params.id)) return res.status(404).json({ error: 'todo not found' });
+-  res.status(204).end();
+-});
++app.use('/todos', todosRouter);
+ 
+ app.get('/stats', (req, res) => {
+   res.json(store.stats());

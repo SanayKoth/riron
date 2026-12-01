@@ -1,0 +1,29 @@
+{
+  "id": "todo-api/bug-logger-drops-next",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "The request-logger refactor forgets to call next(); every request hangs and the app never becomes ready.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/todos"
+        }
+      },
+      {
+        "kind": "new-version-fails-to-start"
+      }
+    ],
+    "alsoValid": "any"
+  },
+  "tags": {
+    "severity": "high",
+    "category": "hang",
+    "layer": "middleware",
+    "probeType": "generated-http"
+  }
+}

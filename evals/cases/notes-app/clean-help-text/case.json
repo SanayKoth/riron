@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-help-text",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "The notes --help text is rewritten and extended.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

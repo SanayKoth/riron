@@ -1,0 +1,18 @@
+diff --git a/server.js b/server.js
+index adc9e25..7e33c12 100644
+--- a/server.js
++++ b/server.js
+@@ -7,7 +7,6 @@ const port = Number.parseInt(process.env.PORT, 10) || 3000;
+ const host = process.env.HOST || '127.0.0.1';
+ 
+ const app = Fastify();
+-await app.register(headersPlugin);
+ 
+ app.get('/health', async () => ({ status: 'ok' }));
+ 
+@@ -62,4 +61,5 @@ app.get('/tags', async () => {
+ });
+ 
+ await app.listen({ port, host });
++await app.register(headersPlugin);
+ console.log(`notes-app listening on http://${host}:${port}`);

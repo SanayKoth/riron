@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 9008fc0..398eb02 100644
+--- a/server.js
++++ b/server.js
+@@ -15,7 +15,7 @@ app.get('/health', (req, res) => {
+ });
+ 
+ app.get('/todos', (req, res) => {
+-  res.json(store.list());
++  res.json(store.list().slice(0, -1));
+ });
+ 
+ app.get('/todos/:id', (req, res) => {

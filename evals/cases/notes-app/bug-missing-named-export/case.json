@@ -1,0 +1,21 @@
+{
+  "id": "notes-app/bug-missing-named-export",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "slugify is renamed to toSlug in the imports of server.js and bin/notes.js, but lib/text.js still exports slugify; the ES module load fails.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-version-fails-to-start"
+      }
+    ],
+    "alsoValid": "any"
+  },
+  "tags": {
+    "severity": "high",
+    "category": "startup",
+    "layer": "startup",
+    "probeType": "startup"
+  }
+}

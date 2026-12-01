@@ -1,0 +1,44 @@
+diff --git a/bin/notes.js b/bin/notes.js
+index e10e1a3..2486406 100644
+--- a/bin/notes.js
++++ b/bin/notes.js
+@@ -1,7 +1,7 @@
+ #!/usr/bin/env node
+ import { readFileSync } from 'node:fs';
+ import * as store from '../lib/store.js';
+-import { excerpt, slugify } from '../lib/text.js';
++import { excerpt, toSlug } from '../lib/text.js';
+ 
+ const HELP = `notes: read the notes in the data folder
+ 
+@@ -26,7 +26,7 @@ function list() {
+ 
+ function show(rawSlug) {
+   if (rawSlug === undefined) throw new Error('show needs a slug');
+-  const note = store.get(slugify(rawSlug));
++  const note = store.get(toSlug(rawSlug));
+   if (note === undefined) throw new Error(`no note called "${rawSlug}"`);
+   console.log(note.title);
+   console.log(`tags: ${note.tags.length > 0 ? note.tags.join(', ') : '(none)'}`);
+diff --git a/server.js b/server.js
+index adc9e25..cc270db 100644
+--- a/server.js
++++ b/server.js
+@@ -1,7 +1,7 @@
+ import Fastify from 'fastify';
+ import headersPlugin from './lib/headers.js';
+ import * as store from './lib/store.js';
+-import { slugify } from './lib/text.js';
++import { toSlug } from './lib/text.js';
+ 
+ const port = Number.parseInt(process.env.PORT, 10) || 3000;
+ const host = process.env.HOST || '127.0.0.1';
+@@ -29,7 +29,7 @@ app.post('/notes', async (request, reply) => {
+   if (typeof title !== 'string' || title.trim() === '') {
+     return reply.code(400).send({ error: 'title is required' });
+   }
+-  const noteSlug = slugify(slug ?? title);
++  const noteSlug = toSlug(slug ?? title);
+   if (noteSlug === '') return reply.code(400).send({ error: 'could not make a slug from that title' });
+   if (store.has(noteSlug)) return reply.code(409).send({ error: `a note called "${noteSlug}" already exists` });
+   const note = store.add({

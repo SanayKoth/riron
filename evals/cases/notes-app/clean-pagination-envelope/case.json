@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-pagination-envelope",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "GET /notes returns { items, total } instead of a bare array (an intended API change).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

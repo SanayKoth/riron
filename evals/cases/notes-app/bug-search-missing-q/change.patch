@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index adc9e25..ab0e82b 100644
+--- a/server.js
++++ b/server.js
+@@ -44,7 +44,7 @@ app.post('/notes', async (request, reply) => {
+ });
+ 
+ app.get('/search', async (request) => {
+-  const q = (request.query.q ?? '').toLowerCase();
++  const q = request.query.q.toLowerCase();
+   if (q === '') return [];
+   return store
+     .all()

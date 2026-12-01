@@ -1,0 +1,50 @@
+[
+  {
+    "slug": "welcome-to-notes",
+    "title": "Welcome to Notes",
+    "body": "This is the first note. Notes have a title, a body, tags and a little metadata.",
+    "tags": ["intro", "meta"],
+    "meta": { "author": "ana", "pinned": true, "words": 15 },
+    "createdAt": "2026-11-01T09:00:00.000Z"
+  },
+  {
+    "slug": "grocery-list",
+    "title": "Grocery list",
+    "body": "Oat milk, coffee beans, lemons, rice, olive oil.",
+    "tags": ["home", "shopping"],
+    "meta": { "author": "ben", "pinned": false, "words": 8 },
+    "createdAt": "2026-11-08T17:30:00.000Z"
+  },
+  {
+    "slug": "meeting-notes-2026-11-24",
+    "title": "Meeting notes, 24 November",
+    "body": "Agreed to ship the beta on Friday. Ana owns the release checklist.",
+    "tags": ["work"],
+    "meta": { "author": "ana", "pinned": false, "words": 12 },
+    "createdAt": "2026-11-24T11:15:00.000Z"
+  },
+  {
+    "slug": "ideas-for-the-garden",
+    "title": "Ideas for the garden",
+    "body": "Raised beds along the south fence. Try tomatoes, basil and beans.",
+    "tags": ["home", "garden"],
+    "meta": { "author": "ben", "pinned": true, "words": 11 },
+    "createdAt": "2026-11-15T08:45:00.000Z"
+  },
+  {
+    "slug": "reading-queue",
+    "title": "Reading queue",
+    "body": "Books to read next: a history of the printing press, a field guide to mosses.",
+    "tags": [],
+    "meta": { "author": "ana", "pinned": false, "words": 15 },
+    "createdAt": "2026-11-19T20:10:00.000Z"
+  },
+  {
+    "slug": "quarterly-goals",
+    "title": "Quarterly goals",
+    "body": "Finish the onboarding flow, cut build time in half, write the migration guide.",
+    "tags": ["work", "planning"],
+    "meta": { "author": "ben", "pinned": true, "words": 13 },
+    "createdAt": "2026-11-27T13:00:00.000Z"
+  }
+]

@@ -1,0 +1,128 @@
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { loadCorpus } from '../../src/eval/corpus.js';
+import { SelectionError, runCorpus, selectCases, sentPathOf } from '../../src/eval/runner.js';
+import type { RunResults } from '../../src/eval/types.js';
+import { makeTempDir } from '../helpers/git.js';
+
+const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'eval');
+
+/** Path -> sha256 of every file under `dir`. */
+function fingerprint(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out[full.slice(dir.length)] = createHash('sha256').update(readFileSync(full)).digest('hex');
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function realHomeState(): string {
+  const dir = join(homedir(), '.riron');
+  if (!existsSync(dir)) return 'absent';
+  const list = (current: string): string[] =>
+    readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+      const full = join(current, entry.name);
+      return entry.isDirectory() ? [full, ...list(full)] : [`${full}:${statSync(full).mtimeMs}`];
+    });
+  return list(dir).sort().join('\n');
+}
+
+describe('runCorpus on the fixture corpus', () => {
+  it('catches the bug, passes the clean cases, writes results and leaves nothing behind', async () => {
+    const corpus = loadCorpus(fixtureDir);
+    const before = fingerprint(fixtureDir);
+    const realHomeBefore = realHomeState();
+    const home = makeTempDir('riron-evalhome-');
+    const tmpRoot = makeTempDir('riron-evaltmp-');
+    const events: string[] = [];
+
+    const { outputDir, results, score } = await runCorpus({
+      corpus,
+      home,
+      tmpRoot,
+      onProgress: (event) => events.push(event.kind),
+    });
+
+    const outcomes = Object.fromEntries(score.runScores.map((run) => [run.caseId, run.outcome]));
+    expect(outcomes).toEqual({
+      'mini/bug-throws': 'caught',
+      'mini/clean-baseline': 'ok',
+      'mini/clean-timestamp': 'ok',
+    });
+    expect(score.recall).toMatchObject({ numerator: 1, denominator: 1 });
+    expect(score.falsePositivesPer100.invalid).toBe(0);
+    expect(events).toContain('deps');
+
+    // results.json and score.json are written under <home>/evals/<name>/
+    expect(dirname(outputDir)).toBe(join(home, 'evals'));
+    expect(outputDir).toMatch(/\d{8}T\d{6}Z-[0-9a-f]{8}$/);
+    const saved = JSON.parse(readFileSync(join(outputDir, 'results.json'), 'utf8')) as RunResults;
+    expect(saved.corpusVersion).toBe('fixture');
+    expect(saved.node).toBe(process.version);
+    expect(saved.engineCommit).toMatch(/^[0-9a-f]{40}|unknown/);
+    expect(typeof saved.startedAt).toBe('string');
+    expect(saved.runs).toHaveLength(3);
+    expect(JSON.parse(readFileSync(join(outputDir, 'score.json'), 'utf8')).recall.numerator).toBe(1);
+    expect(existsSync(join(home, 'evals', 'deps'))).toBe(true);
+
+    // every finding and probe verdict is recorded, and sentPath is recorded per probe
+    const bugRun = saved.runs.find((run) => run.caseId === 'mini/bug-throws');
+    expect(bugRun?.findings).toHaveLength(1);
+    expect(bugRun?.findings[0]?.probe).toMatchObject({ kind: 'http', method: 'GET', path: '/items/:id', sentPath: '/items/i-7', description: 'GET /items/:id' });
+    const paramVerdict = bugRun?.verdicts.find((verdict) => verdict.probe.kind === 'http' && verdict.probe.path === '/items/:id');
+    expect(paramVerdict).toMatchObject({ verdict: 'new-failure', probe: { sentPath: '/items/i-7' } });
+    for (const verdict of bugRun?.verdicts ?? []) {
+      if (verdict.probe.kind === 'http' && !verdict.probe.path.includes(':')) expect(verdict.probe.sentPath).toBe(verdict.probe.path);
+    }
+
+    // nothing written into the fixture (the base app is byte-identical), nothing left in temp
+    expect(fingerprint(fixtureDir)).toEqual(before);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+    expect(readdirSync(home).sort()).toEqual(['evals']); // temp homes were separate and are gone
+    expect(realHomeState()).toBe(realHomeBefore);
+  }, 120_000);
+
+  it('records an exception in one case as an error and carries on; repeats are recorded', async () => {
+    const corpus = loadCorpus(fixtureDir);
+    const broken = { ...corpus, cases: corpus.cases.map((testCase) => (testCase.id === 'mini/bug-throws' ? { ...testCase, patchPath: join(fixtureDir, 'missing.patch') } : testCase)) };
+    const tmpRoot = makeTempDir('riron-evaltmp-');
+    const { results, score } = await runCorpus({ corpus: broken, home: makeTempDir('riron-evalhome-'), tmpRoot, repeat: 2, caseId: undefined });
+    expect(results.runs).toHaveLength(6);
+    const errors = results.runs.filter((run) => run.status === 'error');
+    expect(errors).toHaveLength(2);
+    expect(errors[0]?.errors[0]).toBeTruthy();
+    expect(score.outcomes.error).toBe(2);
+    expect(score.outcomes.ok).toBe(4);
+    expect(score.repeats).toBe(2);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+  }, 120_000);
+});
+
+describe('selection and helpers', () => {
+  const corpus = loadCorpus(fixtureDir);
+  it('selects by app and case id and rejects unknown names', () => {
+    expect(selectCases(corpus, { app: 'mini' })).toHaveLength(3);
+    expect(selectCases(corpus, { caseId: 'mini/bug-throws' })).toHaveLength(1);
+    expect(() => selectCases(corpus, { app: 'nope' })).toThrow(SelectionError);
+    expect(() => selectCases(corpus, { caseId: 'mini/nope' })).toThrow(SelectionError);
+  });
+  it('builds the sent path from bindings', () => {
+    const bindings = [
+      { probeId: 'p1', param: 'id', value: 't-41', from: 'x' },
+      { probeId: 'p2', param: 'id', value: 'other', from: 'x' },
+    ];
+    expect(sentPathOf('/todos/:id', 'p1', bindings)).toBe('/todos/t-41');
+    expect(sentPathOf('/todos/:id/history?x=1', 'p1', bindings)).toBe('/todos/t-41/history?x=1');
+    expect(sentPathOf('/todos/:id', 'p3', bindings)).toBe('/todos/:id');
+    expect(sentPathOf('/todos', 'p1', bindings)).toBe('/todos');
+  });
+});

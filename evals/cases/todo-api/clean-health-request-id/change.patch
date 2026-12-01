@@ -1,0 +1,20 @@
+diff --git a/server.js b/server.js
+index 9008fc0..085156e 100644
+--- a/server.js
++++ b/server.js
+@@ -1,5 +1,6 @@
+ 'use strict';
+ 
++const crypto = require('node:crypto');
+ const express = require('express');
+ const config = require('./lib/config');
+ const store = require('./lib/store');
+@@ -11,7 +12,7 @@ app.use(express.json());
+ app.use(requestLogger);
+ 
+ app.get('/health', (req, res) => {
+-  res.json({ status: 'ok' });
++  res.json({ status: 'ok', requestId: crypto.randomUUID() });
+ });
+ 
+ app.get('/todos', (req, res) => {

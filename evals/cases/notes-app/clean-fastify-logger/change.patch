@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index adc9e25..cb0e1f2 100644
+--- a/server.js
++++ b/server.js
+@@ -6,7 +6,7 @@ import { slugify } from './lib/text.js';
+ const port = Number.parseInt(process.env.PORT, 10) || 3000;
+ const host = process.env.HOST || '127.0.0.1';
+ 
+-const app = Fastify();
++const app = Fastify({ logger: true });
+ await app.register(headersPlugin);
+ 
+ app.get('/health', async () => ({ status: 'ok' }));

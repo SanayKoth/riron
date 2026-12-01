@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 9008fc0..629ba93 100644
+--- a/server.js
++++ b/server.js
+@@ -1,7 +1,7 @@
+ 'use strict';
+ 
+ const express = require('express');
+-const config = require('./lib/config');
++const config = require('./lib/settings');
+ const store = require('./lib/store');
+ const { requestLogger } = require('./lib/logger');
+ const { errorHandler } = require('./lib/errors');

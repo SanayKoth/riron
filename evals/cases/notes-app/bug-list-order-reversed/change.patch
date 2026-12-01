@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index adc9e25..0253a5a 100644
+--- a/server.js
++++ b/server.js
+@@ -14,7 +14,7 @@ app.get('/health', async () => ({ status: 'ok' }));
+ app.get('/notes', async () => {
+   return store
+     .all()
+-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
++    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+     .map(({ slug, title, tags, createdAt }) => ({ slug, title, tags, createdAt }));
+ });
+ 

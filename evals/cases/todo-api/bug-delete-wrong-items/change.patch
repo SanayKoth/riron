@@ -1,0 +1,13 @@
+diff --git a/lib/store.js b/lib/store.js
+index 81224db..4212af1 100644
+--- a/lib/store.js
++++ b/lib/store.js
+@@ -38,7 +38,7 @@ function update(id, changes) {
+ function remove(id) {
+   const index = todos.findIndex((item) => item.id === id);
+   if (index === -1) return false;
+-  todos.splice(index, 1);
++  todos.splice(index);
+   return true;
+ }
+ 

@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-new-route",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "Adds GET /todos/:id/history, which returns [] for known ids (404 otherwise).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

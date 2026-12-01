@@ -1,0 +1,18 @@
+diff --git a/server.js b/server.js
+index adc9e25..f07fbb1 100644
+--- a/server.js
++++ b/server.js
+@@ -56,7 +56,12 @@ app.get('/tags', async () => {
+   const counts = new Map();
+   for (const note of store.all()) {
+     const names = note.tags.length > 0 ? note.tags : ['(untagged)'];
+-    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
++    let i = 0;
++    while (i < names.length) {
++      const name = names[i];
++      counts.set(name, (counts.get(name) ?? 0) + 1);
++      if (name !== '(untagged)') i += 1;
++    }
+   }
+   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => a.tag.localeCompare(b.tag));
+ });

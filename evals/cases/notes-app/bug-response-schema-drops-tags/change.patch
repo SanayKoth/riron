@@ -1,0 +1,31 @@
+diff --git a/server.js b/server.js
+index adc9e25..01df040 100644
+--- a/server.js
++++ b/server.js
+@@ -9,9 +9,25 @@ const host = process.env.HOST || '127.0.0.1';
+ const app = Fastify();
+ await app.register(headersPlugin);
+ 
++const noteListSchema = {
++  response: {
++    200: {
++      type: 'array',
++      items: {
++        type: 'object',
++        properties: {
++          slug: { type: 'string' },
++          title: { type: 'string' },
++          createdAt: { type: 'string' },
++        },
++      },
++    },
++  },
++};
++
+ app.get('/health', async () => ({ status: 'ok' }));
+ 
+-app.get('/notes', async () => {
++app.get('/notes', { schema: noteListSchema }, async () => {
+   return store
+     .all()
+     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

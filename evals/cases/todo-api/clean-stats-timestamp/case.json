@@ -1,0 +1,9 @@
+{
+  "id": "todo-api/clean-stats-timestamp",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "/stats adds a generatedAt timestamp (new Date().toISOString()).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

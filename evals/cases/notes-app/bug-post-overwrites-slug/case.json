@@ -1,0 +1,35 @@
+{
+  "id": "notes-app/bug-post-overwrites-slug",
+  "app": "notes-app",
+  "type": "bug",
+  "description": "POST /notes with an existing slug silently overwrites that note and answers 201 (it was 409).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "POST",
+          "path": "/notes"
+        },
+        "note": "body with an existing slug, e.g. {\"title\":\"x\",\"slug\":\"grocery-list\"}: 201 instead of 409"
+      },
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/notes/:slug"
+        },
+        "note": "the overwritten note's content changed"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "data-integrity",
+    "layer": "data",
+    "probeType": "needs-custom-probe"
+  }
+}

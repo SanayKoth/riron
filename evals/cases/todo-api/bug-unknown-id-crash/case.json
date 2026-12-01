@@ -1,0 +1,26 @@
+{
+  "id": "todo-api/bug-unknown-id-crash",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "GET /todos/:id trims the title before checking that the todo exists; an unknown id throws (500) instead of 404. Known ids still work.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/todos/t-999"
+        },
+        "note": "unknown id, e.g. GET /todos/t-999"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "needs-custom-probe"
+  }
+}

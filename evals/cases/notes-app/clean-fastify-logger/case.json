@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-fastify-logger",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "Fastify({ logger: true }): the server now writes JSON log lines with time, pid and request ids.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

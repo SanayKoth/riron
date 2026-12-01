@@ -1,0 +1,35 @@
+{
+  "id": "todo-api/bug-delete-wrong-items",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "store.remove uses splice(index) with no count, so deleting a todo also deletes every todo after it; DELETE still answers 204.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/todos"
+        },
+        "note": "after a delete, the list has lost the later items"
+      },
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "DELETE",
+          "path": "/todos/:id"
+        },
+        "note": "a delete of an early todo removes the later ones too"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "data-integrity",
+    "layer": "data",
+    "probeType": "needs-custom-probe"
+  }
+}

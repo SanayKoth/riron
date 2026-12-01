@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 33a6168..96c0a58 100644
+--- a/server.js
++++ b/server.js
+@@ -30,7 +30,7 @@ const ITEMS = [
+ ];
+ 
+ app.get('/health', (req, res) => {
+-  send(res, 200, { ok: true });
++  send(res, 200, { ok: true, checkedAt: new Date().toISOString() });
+ });
+ app.get('/items', (req, res) => {
+   send(res, 200, ITEMS);

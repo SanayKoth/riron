@@ -1,0 +1,25 @@
+{
+  "id": "todo-api/bug-stats-missing-field",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "/stats also counts urgent todos with t.tags.includes('urgent'); todos have no tags field, so it throws (500).",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "new-failure",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/stats"
+        }
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

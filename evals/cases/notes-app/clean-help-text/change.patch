@@ -1,0 +1,33 @@
+diff --git a/bin/notes.js b/bin/notes.js
+index e10e1a3..a982a8d 100644
+--- a/bin/notes.js
++++ b/bin/notes.js
+@@ -3,13 +3,22 @@ import { readFileSync } from 'node:fs';
+ import * as store from '../lib/store.js';
+ import { excerpt, slugify } from '../lib/text.js';
+ 
+-const HELP = `notes: read the notes in the data folder
++const HELP = `notes - a tiny reader for the notes service data
+ 
+-Usage:
+-  notes --help           show this help
+-  notes --version        show the version
+-  notes list             list every note
+-  notes show <slug>      show one note
++USAGE
++  notes <command> [options]
++
++COMMANDS
++  list             print one line per note: [FIRST TAG] slug  title
++  show <slug>      print a note's title, tags and body (the slug is normalised first)
++
++OPTIONS
++  -h, --help       print this help and exit
++  -v, --version    print the version and exit
++
++EXAMPLES
++  notes list
++  notes show grocery-list
+ `;
+ 
+ function readVersion() {

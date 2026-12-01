@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-version-bump",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "package.json version goes from 1.0.0 to 1.1.0 (only that field changes).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

@@ -1,0 +1,13 @@
+diff --git a/server.js b/server.js
+index 9008fc0..37fd783 100644
+--- a/server.js
++++ b/server.js
+@@ -21,7 +21,7 @@ app.get('/todos', (req, res) => {
+ app.get('/todos/:id', (req, res) => {
+   const todo = store.get(req.params.id);
+   if (!todo) return res.status(404).json({ error: 'todo not found' });
+-  res.json(todo);
++  res.json({ ...todo, title: todo.name.trim() });
+ });
+ 
+ app.post('/todos', (req, res) => {

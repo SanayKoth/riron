@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-plugin-refactor",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "The note routes move into a Fastify plugin, routes/notes.js, registered with prefix '/notes'; behaviour is identical.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

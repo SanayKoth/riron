@@ -1,0 +1,26 @@
+{
+  "id": "todo-api/bug-post-no-validation",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "The title check in POST /todos is removed; POST with {} creates an untitled todo and answers 201 instead of 400.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "POST",
+          "path": "/todos"
+        },
+        "note": "body {} answers 201 instead of 400"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "input-handling",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "notes-app/clean-served-at",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "GET /notes/:slug adds a servedAt timestamp.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

@@ -1,0 +1,44 @@
+diff --git a/lib/store.js b/lib/store.js
+index 81224db..ce5dbd5 100644
+--- a/lib/store.js
++++ b/lib/store.js
+@@ -6,13 +6,19 @@ const seed = require('../data/seed.json');
+ let todos = seed.map((todo) => ({ ...todo }));
+ let nextNumber = 100;
+ 
++function slugOf(todo) {
++  const words = todo.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
++  return `${words}-${todo.createdAt.slice(0, 10)}-${todo.repeat === 'weekly' ? 'weekly' : 'once'}`;
++}
++const present = (todo) => ({ ...todo, slug: slugOf(todo) });
++
+ function list() {
+-  return todos.map((todo) => ({ ...todo }));
++  return todos.map(present);
+ }
+ 
+ function get(id) {
+   const todo = todos.find((item) => item.id === id);
+-  return todo ? { ...todo } : undefined;
++  return todo ? present(todo) : undefined;
+ }
+ 
+ function create({ title }) {
+@@ -24,7 +30,7 @@ function create({ title }) {
+     createdAt: new Date().toISOString(),
+   };
+   todos.push(todo);
+-  return { ...todo };
++  return present(todo);
+ }
+ 
+ function update(id, changes) {
+@@ -32,7 +38,7 @@ function update(id, changes) {
+   if (!todo) return undefined;
+   if (typeof changes.title === 'string' && changes.title.trim() !== '') todo.title = changes.title.trim();
+   if (typeof changes.done === 'boolean') todo.done = changes.done;
+-  return { ...todo };
++  return present(todo);
+ }
+ 
+ function remove(id) {

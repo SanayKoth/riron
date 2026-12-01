@@ -1,0 +1,26 @@
+{
+  "id": "todo-api/bug-stats-done-count",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "The done count in /stats loops with i <= todos.length and counts the missing last element as done, so done is one too high; status 200.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/stats"
+        },
+        "note": "done is one too high"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "low",
+    "category": "wrong-result",
+    "layer": "data",
+    "probeType": "generated-http"
+  }
+}
