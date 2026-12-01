@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -41,6 +42,8 @@ export interface RunCorpusOptions {
   signal?: AbortSignal;
   onProgress?: (event: ProgressEvent) => void;
   now?: Date;
+  /** A folder inside the engine package, used to find the engine commit and dirty state. Default: this module's folder. */
+  engineDir?: string;
 }
 
 export interface RunCorpusResult {
@@ -91,8 +94,20 @@ export function selectCases(corpus: LoadedCorpus, options: { app?: string; caseI
   return selected;
 }
 
-async function engineInfo(): Promise<{ commit: string; dirty: boolean }> {
-  const cwd = dirname(fileURLToPath(import.meta.url));
+/** The nearest folder at or above `start` that holds a package.json (the engine package); `start` itself when none does. */
+function packageRootOf(start: string): string {
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'package.json'))) return dir;
+    if (dirname(dir) === dir) return start;
+  }
+}
+
+/**
+ * The engine's git commit, and whether anything in the whole engine package (not just this folder)
+ * has uncommitted changes. `start` is a folder inside the package; default: this module's folder.
+ */
+export async function engineInfo(start: string = dirname(fileURLToPath(import.meta.url))): Promise<{ commit: string; dirty: boolean }> {
+  const cwd = packageRootOf(start);
   try {
     const head = await runGit(['rev-parse', 'HEAD'], { cwd });
     const status = await runGit(['status', '--porcelain', '--', '.'], { cwd });
@@ -200,7 +215,7 @@ export async function runCorpus(options: RunCorpusOptions): Promise<RunCorpusRes
   });
   const tmpRoot = options.tmpRoot ?? tmpdir();
   const startedAt = (options.now ?? new Date()).toISOString();
-  const engine = await engineInfo();
+  const engine = await engineInfo(options.engineDir);
 
   const deps = new Map<string, string>();
   for (const name of [...new Set(cases.map((testCase) => testCase.app))]) {

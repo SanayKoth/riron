@@ -5,9 +5,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadCorpus } from '../../src/eval/corpus.js';
-import { SelectionError, runCorpus, selectCases, sentPathOf } from '../../src/eval/runner.js';
+import { SelectionError, engineInfo, runCorpus, selectCases, sentPathOf } from '../../src/eval/runner.js';
 import type { RunResults } from '../../src/eval/types.js';
-import { makeTempDir } from '../helpers/git.js';
+import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
 
 const fixtureDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'eval');
 
@@ -125,4 +125,49 @@ describe('selection and helpers', () => {
     expect(sentPathOf('/todos/:id', 'p3', bindings)).toBe('/todos/:id');
     expect(sentPathOf('/todos', 'p1', bindings)).toBe('/todos');
   });
+});
+
+describe('engine dirty check', () => {
+  /** A throwaway repo shaped like the engine: packages/engine/{package.json, src/eval, src/probe}. */
+  function engineRepo(): { repo: string; evalDir: string } {
+    const repo = createRepo();
+    writeRepoFile(repo, 'README.md', 'outside the package\n');
+    writeRepoFile(repo, 'packages/engine/package.json', '{"name":"engine"}\n');
+    writeRepoFile(repo, 'packages/engine/src/eval/runner.ts', 'export {};\n');
+    writeRepoFile(repo, 'packages/engine/src/probe/discover.ts', 'export {};\n');
+    commitAll(repo, 'init');
+    return { repo, evalDir: join(repo, 'packages', 'engine', 'src', 'eval') };
+  }
+
+  it('is clean on a clean tree, and ignores changes outside the engine package', async () => {
+    const { repo, evalDir } = engineRepo();
+    const clean = await engineInfo(evalDir);
+    expect(clean.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(clean.dirty).toBe(false);
+    writeRepoFile(repo, 'README.md', 'changed\n');
+    expect((await engineInfo(evalDir)).dirty).toBe(false);
+  });
+
+  it('sees a changed or new file elsewhere in the engine package, not only in src/eval', async () => {
+    const { repo, evalDir } = engineRepo();
+    writeRepoFile(repo, 'packages/engine/src/probe/discover.ts', 'export const changed = 1;\n');
+    expect((await engineInfo(evalDir)).dirty).toBe(true);
+    commitAll(repo, 'second');
+    expect((await engineInfo(evalDir)).dirty).toBe(false);
+    writeRepoFile(repo, 'packages/engine/src/probe/new-file.ts', 'export {};\n');
+    expect((await engineInfo(evalDir)).dirty).toBe(true);
+  });
+
+  it('marks the results with +uncommitted-changes when a file outside src/eval is dirty', async () => {
+    const { repo, evalDir } = engineRepo();
+    writeRepoFile(repo, 'packages/engine/src/probe/discover.ts', 'export const changed = 1;\n');
+    const { results } = await runCorpus({
+      corpus: loadCorpus(fixtureDir),
+      home: makeTempDir('riron-evalhome-'),
+      tmpRoot: makeTempDir('riron-evaltmp-'),
+      caseId: 'mini/clean-baseline',
+      engineDir: evalDir,
+    });
+    expect(results.engineCommit).toMatch(/^[0-9a-f]{40}\+uncommitted-changes$/);
+  }, 120_000);
 });

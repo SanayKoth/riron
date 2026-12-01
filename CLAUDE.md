@@ -12,6 +12,7 @@
 - Git is driven through the git CLI with execFile and an argument array (never a shell string), never through a JS git library. Git calls run with LC_ALL=C and with split-index, fsmonitor and sparse-checkout disabled.
 - Snapshots are exported immediately after capture. The export is the durable copy; a tree ID alone is never stored for later use.
 - The Claude Code Stop hook must only notify and exit 0 immediately. Never block, never print to stdout. SubagentStop never triggers an inspection.
+- The UserPromptSubmit hook may print only `hookSpecificOutput.additionalContext` JSON carrying findings the user explicitly accepted; it never blocks.
 - The model never writes expected values or shell commands. Probes are JSON data run by the harness.
 - Never claim more safety than is built. A git worktree or folder copy is not a sandbox.
 - Every feature ships with Vitest tests. Tests that need git create throwaway repos in temp directories.

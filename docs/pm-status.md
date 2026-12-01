@@ -31,13 +31,55 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 3 | Run harness | Done: verified, committed 0f8d729, pushed; accepted with limitations. Task 3b follow-ups accepted 2026-11-27, committed (approved 2026-11-28) | Start a Node app from a recipe, readiness, stripped env, limits, kill the process tree |
 | 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed `3d057d8` (approved 2026-11-30) | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
 | 4b | Task 4 follow-ups: token rule, first error line in evidence, discovery skips test files (`docs/tasks/task-04b.md`) | Accepted; Verified; committed (approved 2026-11-30) | Ctrl-C manual check passed with no code change; `--concurrency` above 1 stays untested |
-| 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified 2026-11-30; awaiting commit approval | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
-| 6 | Delegation spike (re-scoped 2026-11-27) | Planned | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
+| 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified; committed `9283e64`, pushed (approved 2026-11-30) | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
+| 5b | Discovery resolves mounted routers; eval dirty-check scope (`docs/tasks/task-05b.md`) | Accepted; Verified; committed and pushed (approved 2026-12-01) | Backlog item promoted; success = both refactor cases show the base app's probes, all `same`, the rest of the corpus unchanged |
+| 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | In progress: delegated 2026-12-01 | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
 | 7 | Fast checks and reference cache | Planned | |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
 | 10 | Gate and reference policy | Planned | |
 | 11 | Headless report and tester round | Planned | 3 to 5 testers |
+
+## Eval baseline
+
+**Planned (2026-12-01, from Sanay):** after Task 6 is committed, rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
+
+**Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline. Any change in a case's outcome or findings is explained in that task's review, before it's accepted.
+
+| Field | Value |
+|---|---|
+| Engine commit | `9283e64` (clean tree) |
+| Corpus | v0 (2 apps, 42 cases: 20 bugs, 22 clean including 2 baselines) |
+| Date, machine | 2026-11-30, Sanay's MacBook Air, Node v24.22.3 |
+| Results | `~/.riron/evals/20261201T030556Z-4ba930b0/` (`results.json`, `score.json`) |
+| Planted-bug recall | 11/20 = 55.0 % (beta target 40 %) |
+| Suspected precision | 15/15 = 100 % (beta target 50 %) |
+| Suspected false positives per 100 inspections | 0/42 = 0.0 (completed clean runs: 22) |
+| Confirmed metrics | n/a until the gate (Task 10) |
+| Could-not-verify | 0/42 |
+| Outcomes | caught 11, change-only 5, missed 4, ok 22 |
+| Run time | 155.5 s (about 2 s per todo-api case, 3 s per notes-app case; `bug-logger-drops-next` about 17 s, `bug-tags-infinite-loop` about 34 s) |
+
+Recall by tag:
+
+| Tag | Values |
+|---|---|
+| Severity | high 8/10, medium 2/7, low 1/3 |
+| Category | crash 6/8, hang 2/2, startup 3/3, wrong-result 0/4, input-handling 0/1, data-integrity 0/2 |
+| Layer | route 5/10, middleware 1/1, data 1/4, startup 3/3, cli 1/2 |
+| Probe type | generated-http 7/12, generated-cli 1/1, startup 3/3, needs-custom-probe 0/4 |
+
+Per case: missed = `todo-api/bug-unknown-id-crash`, `todo-api/bug-delete-wrong-items`, `notes-app/bug-cli-list-empty-tags`, `notes-app/bug-post-overwrites-slug`; change-only = `todo-api/bug-list-off-by-one`, `todo-api/bug-stats-done-count`, `todo-api/bug-post-no-validation`, `notes-app/bug-list-order-reversed`, `notes-app/bug-response-schema-drops-tags`; every other bug caught; all 22 clean cases `ok`. Same outcomes in two earlier verification runs.
+
+Read with care: the corpus is self-written and small (0 false positives in 22 clean runs still allows a real rate of several percent), so these are a baseline for comparing engine changes, not product numbers.
+
+## Backlog
+
+| Priority | Item | Success measure |
+|---|---|---|
+| High (now Task 5b) | **Discovery resolves mounted routers.** Express: `app.use('/prefix', router)` where the router is defined in the same file or a required file (`require('./routes/x')` with `module.exports = router`). Fastify: `register(plugin, { prefix })`. Today these routes are found without the prefix (with a warning) | `todo-api/clean-router-refactor` and `notes-app/clean-plugin-refactor` show the same probes as their base apps, all `same`; every other corpus case unchanged from the eval baseline |
+| Medium | **Router patterns 5b leaves unresolved**, in this order: (1) named or destructured router imports (`const { router } = require(...)`, `import { r } from`, `require('./x').router`, `module.exports = { router }`); (2) factory-built routers (`const r = makeRouter()`, `app.use('/x', build())`); then the rest from the Task 5b review (`app.route('/x').get()`, nested Fastify `register` without a prefix, dynamic `import()`, same-file Fastify plugins, `fastify-plugin`, Fastify `app.route({ url })`, tsconfig path aliases, folder `main`). Revisit after tester feedback (Task 11) | Each pattern resolves in a discovery test, and the corpus matches the eval baseline |
+| Low (in Task 5b) | Eval runner's "+uncommitted-changes" check runs `git status -- .` from `src/eval/`, so it only sees edits inside that folder. It should check the whole engine package | A dirty file elsewhere in `packages/engine` marks the results |
 
 ## Milestone 2 tasks (VS Code extension), planned
 
@@ -246,6 +288,25 @@ Read with care: 0 false positives in 22 clean runs is a small sample (it doesn't
 
 Classification: **accepted.**
 
+## Task 5b review (2026-12-01)
+
+Subagent (Sonnet) reported 357 tests (264 main + 93 timing) and no changed expectations. My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | Only `src/probe/discover.ts` (325 lines changed), `src/eval/runner.ts` and their two test files. No dependency or lockfile change. Existing tests: discover.test.ts only gained lines; runner.test.ts changed only its import lines |
+| 2 | Code review | Read the discovery diff in full. Mounts resolve only to files already in the scanned set (never outside the project or into skipped folders); same-file routers prefix only routes on that receiver; a mounted file's routes are emitted only with prefixes; prefix composition with a cycle and depth guard (3, max 20 prefixes); unresolvable mounts keep bare routes plus a warning. `scanExpressRoutes` export removed (no users). The runner's dirty check now walks up to the package root |
+| 3 | Hard-rule greps | Pass: no exec, spawn, shell or write calls added |
+| 4 | Typecheck and tests, twice | Pass: 2/2 clean; 357/357 both times; no crash reports |
+| 5 | Corpus vs eval baseline | Pass: `~/.riron/evals/20261201T231959Z-73631cca`, 154.4 s. All 42 outcomes and findings identical to the baseline; the other 40 cases have identical probe sets and verdicts. `todo-api/clean-router-refactor`: 13 probes with only-in-* became 8, all `same`, the same probe set as `clean-baseline`. `notes-app/clean-plugin-refactor`: 12 became 9, all `same`, the same set. Results marked `+uncommitted-changes` (the change in `src/probe` is now seen) |
+| 6 | Express playground, clean | Pass: 6 routes, 7 probes, all `same`, 0 findings, exit 0 (as Task 4b) |
+
+Accepted extras: `.js` falls back to `.ts` (TypeScript ESM); new warnings for computed prefixes and unresolved Fastify prefixes; `use('/x', mw, router)` resolves.
+
+Still unresolved (stays bare, with a warning where one applies): named or destructured router imports, `module.exports = { router }`, routers from factories or calls, `app.route('/x').get()`, Fastify `register` without a prefix (nested), dynamic `import()`, same-file plugins, `fastify-plugin`, `app.route({ url })`, tsconfig path aliases, and folder `main`. A text scan, so mounts inside comments still count.
+
+Classification: **accepted.** The eval baseline is unchanged; after the commit, the new run is the reference for the two refactor cases.
+
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
 Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
@@ -301,6 +362,7 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 9. Repo layout gains `apps/vscode-extension`, `apps/mac` (later), `apps/website`, `packages/ui` (React components and Rin's sprite player) and `services/relay` (Milestone 2). Folders are created only when a task needs them.
 
 - **Task 5 decisions (2026-11-30, from Sanay):** corpus apps may use Express 4 and Fastify 5, pinned in their own lockfiles (no Riron dependency change); eval code lives in `packages/engine/src/eval/`; v0 reports suspected precision and suspected false positives per 100 inspections, with the confirmed KPIs printed as `n/a` until the gate (Task 10). Spec amendments: hang and crash cases accept side-effect findings (`alsoValid: "any"`), `"kind": "any"` for wrong-result, input-handling and data-integrity bugs, needs-custom-probe bugs name the revealing request, and the summary prints completed clean runs next to the false-positive rate.
+- **Task 5b and 6 decisions (2026-12-01, from Sanay):** Task 5b (mounted routers) goes before Task 6. Task 6 uses a hand-rolled MCP server for the spike; its report says how much protocol work that took, and the official SDK is revisited in Milestone 2. The forwarder may print `hookSpecificOutput.additionalContext` for UserPromptSubmit only (added to CLAUDE.md). Hand-off text makes no promise of re-running (fix verification isn't built). Both paths append to one `deliveries.jsonl`; nothing rewrites a record to add a delivery. Riron's hooks may be added to `~/riron-playground-express` for the Task 6 manual checks (back up `settings.local.json` first). After them, `claude mcp remove riron` there unless Sanay says to keep it.
 - **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
 
 Earlier decisions:
