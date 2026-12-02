@@ -21,6 +21,12 @@ export interface HookServerOptions {
   onEvent: (event: HookEvent) => void | Promise<void>;
   /** Called when processing an event throws or rejects. The server keeps running. */
   onError?: (error: unknown) => void;
+  /**
+   * Asked for each `prompt-submit` event, one at a time and in arrival order, before the answer is
+   * sent. Text means "answer 200 with { additionalContext }"; nothing (or a throw) means 204. Must
+   * be quick: no inspection work belongs here.
+   */
+  promptContext?: (event: HookEvent) => string | undefined | Promise<string | undefined>;
 }
 
 export interface HookServer {
@@ -39,6 +45,12 @@ function sha256(value: string): Buffer {
 function tokenMatches(given: string | undefined, expected: string): boolean {
   if (given === undefined) return false;
   return timingSafeEqual(sha256(given), sha256(expected));
+}
+
+function replyJson(res: ServerResponse, body: unknown): void {
+  const data = Buffer.from(JSON.stringify(body), 'utf8');
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(data.length) });
+  res.end(data);
 }
 
 function reply(res: ServerResponse, status: number, headers: Record<string, string> = {}): void {
@@ -63,7 +75,9 @@ export async function startHookServer(
   options: HookServerOptions,
   listen: { port?: number } = {},
 ): Promise<HookServer> {
-  const { token, onEvent, onError } = options;
+  const { token, onEvent, onError, promptContext } = options;
+  // Prompt-submits are answered strictly one at a time, so two at once cannot both deliver a record.
+  let promptQueue: Promise<unknown> = Promise.resolve();
 
   const dispatch = (event: HookEvent): void => {
     setImmediate(() => {
@@ -142,6 +156,25 @@ export async function startHookServer(
       const event = normalizeHookEvent(payload);
       if (event === null) {
         reply(res, 400);
+        return;
+      }
+      if (event.kind === 'prompt-submit' && promptContext !== undefined) {
+        const answered = promptQueue.then(async () => {
+          let text: string | undefined;
+          try {
+            text = await promptContext(event);
+          } catch (error) {
+            try {
+              onError?.(error);
+            } catch {
+              /* a failing error handler must not take the server down */
+            }
+          }
+          if (text !== undefined && text !== '') replyJson(res, { additionalContext: text });
+          else reply(res, 204);
+          dispatch(event);
+        });
+        promptQueue = answered.catch(() => {});
         return;
       }
       reply(res, 204);

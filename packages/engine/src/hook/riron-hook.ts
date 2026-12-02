@@ -3,11 +3,20 @@
  * the local Riron engine and always exits 0 without writing to stdout (a non-zero exit or
  * stdout text could change Claude's behaviour).
  *
+ * The one exception: for a UserPromptSubmit event, when the engine answers HTTP 200 with
+ * JSON `{ "additionalContext": "<text>" }` (a finding the user explicitly accepted for delivery
+ * with their next prompt), it prints exactly
+ * `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":<text>}}`
+ * and exits 0. It never prints `decision`, never exits non-zero, and prints nothing for any other
+ * event or answer (Stop and SubagentStop never get stdout). If the 1,000 ms deadline fires first,
+ * nothing is printed.
+ *
  * Self-contained on purpose: only `node:` built-ins, no relative imports, and only erasable
  * TypeScript syntax, so Node can run this file directly (type stripping) and tsc can emit it.
  */
 import { appendFileSync, readFileSync, statSync, truncateSync } from 'node:fs';
 import { request } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,6 +25,9 @@ import { join } from 'node:path';
 const MAX_BODY_BYTES = 1024 * 1024;
 const MAX_LOG_BYTES = 1024 * 1024;
 const DEADLINE_MS = 1000;
+/** Claude Code replaces longer additionalContext with a file path; the engine stays well below. */
+const MAX_CONTEXT_CHARS = 10000;
+const MAX_ANSWER_BYTES = 64 * 1024;
 const HOOK_PATH = '/hooks/claude';
 
 // Hard deadline: whatever happens, we are gone after DEADLINE_MS. Deliberately not unref'd.
@@ -75,6 +87,42 @@ function parseEventName(body: Buffer): string | undefined {
   return undefined;
 }
 
+/** Reads the engine's 200 answer to a UserPromptSubmit and prints the context, if it is valid. */
+function readAnswer(res: IncomingMessage): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  res.on('data', (chunk: Buffer) => {
+    size += chunk.length;
+    if (size > MAX_ANSWER_BYTES) {
+      logError('engine answer larger than ' + MAX_ANSWER_BYTES + ' bytes, ignored');
+      done();
+    }
+    chunks.push(chunk);
+  });
+  res.on('error', (error) => {
+    logError('cannot read the engine answer: ' + error.message);
+    done();
+  });
+  res.on('end', () => {
+    let text: unknown;
+    try {
+      const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      text = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>).additionalContext : undefined;
+    } catch {
+      logError('engine answered HTTP 200 with invalid JSON');
+      done();
+    }
+    if (typeof text !== 'string' || text === '' || text.length > MAX_CONTEXT_CHARS) {
+      logError('engine answered HTTP 200 without usable additionalContext');
+      done();
+    }
+    const output = JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text },
+    });
+    process.stdout.write(output, () => done());
+  });
+}
+
 function forward(home: string, body: Buffer): void {
   eventName = parseEventName(body);
 
@@ -106,6 +154,10 @@ function forward(home: string, body: Buffer): void {
       },
     },
     (res) => {
+      if (res.statusCode === 200 && eventName === 'UserPromptSubmit') {
+        readAnswer(res);
+        return;
+      }
       if (res.statusCode !== 204) logError('engine answered HTTP ' + String(res.statusCode));
       done();
     },

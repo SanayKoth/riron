@@ -7,6 +7,7 @@ export const TOKEN_FILE = 'token';
 export const ENGINE_FILE = 'engine.json';
 export const HOOK_ERRORS_FILE = 'hook-errors.log';
 export const SNAPSHOTS_DIR = 'snapshots';
+export const HANDOFF_DIR = 'handoff';
 
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 

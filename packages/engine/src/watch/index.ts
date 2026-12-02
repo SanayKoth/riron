@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { SNAPSHOTS_DIR, ensureHome, ensureToken, removeEngineInfo, writeEngineInfo } from '../home/index.js';
+import { collectPromptContext } from '../handoff/deliver.js';
 import { startHookServer } from '../server/index.js';
 import type { HookEvent, HookServer } from '../server/index.js';
 import { SettleManager } from '../settle/index.js';
@@ -126,6 +127,11 @@ export async function startWatch(options: WatchOptions = {}): Promise<WatchEngin
       return manager.handle(event);
     },
     onError: (error) => log(`error: ${describe(error)}`),
+    // Path B: accepted findings ride along with the next prompt (a local file read).
+    promptContext: (event) =>
+      event.cwd === undefined
+        ? undefined
+        : collectPromptContext({ home, cwd: event.cwd, ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }), log }),
   });
 
   try {

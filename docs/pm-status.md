@@ -32,8 +32,9 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 4 | Probe format v0, generated probes and differential runner | Accepted with limitations; Verified; committed `3d057d8` (approved 2026-11-30) | HTTP probe JSON format; deterministic probes generated from discovered routes, pages and CLI commands (no AI); runs on both versions with noise cancelled via two reference runs |
 | 4b | Task 4 follow-ups: token rule, first error line in evidence, discovery skips test files (`docs/tasks/task-04b.md`) | Accepted; Verified; committed (approved 2026-11-30) | Ctrl-C manual check passed with no code change; `--concurrency` above 1 stays untested |
 | 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified; committed `9283e64`, pushed (approved 2026-11-30) | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
-| 5b | Discovery resolves mounted routers; eval dirty-check scope (`docs/tasks/task-05b.md`) | Accepted; Verified; committed and pushed (approved 2026-12-01) | Backlog item promoted; success = both refactor cases show the base app's probes, all `same`, the rest of the corpus unchanged |
-| 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | In progress: delegated 2026-12-01 | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
+| 5b | Discovery resolves mounted routers; eval dirty-check scope (`docs/tasks/task-05b.md`) | Accepted; Verified; committed `1177833`, pushed (approved 2026-12-01) | Backlog item promoted; success = both refactor cases show the base app's probes, all `same`, the rest of the corpus unchanged |
+| 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | Accepted with limitations; Verified; committed and pushed (approved 2026-12-01) | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
+| 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Next: approved 2026-12-01, high priority; spec drafted, awaiting review | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example` and `.env.sample`) never in a snapshot or run copy |
 | 7 | Fast checks and reference cache | Planned | |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
@@ -42,7 +43,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 
 ## Eval baseline
 
-**Planned (2026-12-01, from Sanay):** after Task 6 is committed, rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
+**Planned (2026-12-01, from Sanay; moved to after Task 6b the same day, because 6b changes snapshot capture; one rerun, not two):** after Task 6b is committed, rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
 
 **Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline. Any change in a case's outcome or findings is explained in that task's review, before it's accepted.
 
@@ -307,6 +308,40 @@ Still unresolved (stays bare, with a warning where one applies): named or destru
 
 Classification: **accepted.** The eval baseline is unchanged; after the commit, the new run is the reference for the two refactor cases.
 
+## Task 6 review (2026-12-01)
+
+Subagent (Sonnet) reported 446 tests (321 main + 125 timing). Its two one-off timing failures and a 779 s run happened under memory pressure (2.5 GB swap in use, eval running alongside). My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | Modified: `package.json` (scripts `handoff` and `mcp-config`, timing lists), `src/home/index.ts`, `src/index.ts`, `src/server/index.ts`, `src/watch/index.ts`, `src/hook/riron-hook.ts`. New: `src/handoff/*`, `src/mcp/{riron-mcp,config}.ts`, `src/cli/{handoff,mcp-config}.ts`, tests. Lockfile unchanged; 5b files untouched |
+| 2 | Code review | Forwarder prints only for UserPromptSubmit plus 200 plus valid, non-empty text of at most 10,000 characters; never `decision`, always exit 0. Server answers prompt-submits one at a time (promise queue). Path B appends the delivery before answering. Hand-off text: fixed instruction with no re-run or verify promise, fenced and sanitized evidence, probe as data. MCP server: ids must match `^h-[0-9a-f]{8}$` (no traversal), project from `CLAUDE_PROJECT_DIR` or cwd up to `.git`, writes only `mcp.log` and `deliveries.jsonl` |
+| 3 | Hard-rule greps | Pass: no exec, spawn or shell in the new code; no `claude` invocation; writes only under the Riron home (atomic link or rename for records, `O_APPEND` for the log) |
+| 4 | Typecheck and tests, twice | Pass: 2/2 clean; 446/446 both times, 97 s and 98 s; no crash reports |
+| 5 | Eval | Pass: the subagent's run `20261201T235000Z-a743b07f` has the same 42 outcomes, findings, probe sets and verdicts as the 5b reference |
+| 6 | Setup | `~/riron-playground-express` had no `.claude/`, so there was nothing to back up; hooks added from `hooks-config`; `mcp-config`'s printed command (name after the options, `--` separator) worked as printed: "✔ Connected", local scope in `~/.claude.json`, no `.mcp.json` |
+| 7 | Path A (real Claude Code 2.1.332, `-p`, `--allowedTools "mcp__riron__*"`, acceptEdits) | Pass. Unrelated prompt: Claude didn't call Riron's tools (it read files with Bash and noticed the planted line itself). "Check Riron for findings and fix them": ToolSearch, then `list_findings`, `get_finding`, Edit removing the planted line; `server.js` back to HEAD; one `mcp` delivery logged; the next `diff` gives 0 findings, 7 same. Claude said it couldn't re-test (server start needed approval). `initialize` from `claude-code 2.1.332` with protocol `2025-11-25`; the server starts with every session and gets SIGINT on exit |
+| 8 | Path B (engine `watch`, `--debug`) | Pass. Unrelated prompt: the debug log shows `Hook UserPromptSubmit success` with `hookSpecificOutput.additionalContext`; the engine logged `delivered h-46295a0a to session 8b19b338…`; Claude explained the finding by id unasked and tried to fix it (blocked by default permissions). Second prompt: nothing delivered, finding not mentioned; one `prompt` line in the log |
+| 9 | Prompt latency (forwarder timed directly) | Pass: no pending finding median 71 ms (max 101, n=20); pending median 74 ms (max 93, n=10, all delivered with the right id); engine down median 72 ms (max 81, n=10), no stdout, exit 0 |
+| 10 | Failure modes | Pass: engine SIGKILLed 4 s into a Claude turn: Claude exit 0, result normal, only `ECONNREFUSED` in hook-errors.log. MCP server on a project with no Riron folder: "No accepted Riron findings for this project", unknown id gives `isError`, nothing created. Duplicate accept refused |
+| 11 | Cleanup | `claude mcp remove riron -s local`: not in `mcp list`; `mcp get riron`: "No MCP server named riron". `.claude/` removed; planted line removed; both records withdrawn; files byte-identical to before; refs, worktrees and stash unchanged; no Riron processes left |
+
+Two playground `.git` changes, explained:
+- `.git/index` was rewritten at 18:58:20 by my own `git status` during cleanup (a stat refresh after I edited `server.js`); contents are identical to HEAD.
+- **5 new loose objects come from Riron's snapshots** (see "Snapshot objects" below). This is not Task 6 behaviour.
+
+Deviations accepted: `--finding` is 1-based; records also hold `summary` and `withdrawnAt`; accept of n or empty exits 0 with "Nothing was written"; `get_finding` has `readOnlyHint: false` (no prompt seen with the allow rule; interactive prompting not checked).
+
+Limitations: "delivered" may not mean seen (deadline or socket loss after logging); Path B can land on automated turns; one engine only; a crash-truncated log line merges with the next one; `promptId` is never recorded (the hooks docs list a `prompt_id` input field; small follow-up); interactive permission prompts for the MCP tools not checked (all runs used `-p`).
+
+MCP protocol work (for the Milestone 2 SDK decision): `riron-mcp.ts` is 423 lines, about 130 of them protocol (framing, initialize and version negotiation, dispatch, errors, EOF and signal shutdown). Revision 2025-11-25 implemented; spec "latest" is 2026-07-28 (no `initialize`; such clients fall back after -32601 on `server/discover`). Left out, which the SDK would give: argument schema validation, pagination, cancellation, progress, `listChanged`, a pre-initialize state machine, resources and prompts, the 2026-07-28 revision.
+
+Classification: **accepted with limitations.**
+
+## Snapshot objects (found 2026-12-01, pre-existing since Task 1)
+
+Snapshot capture (`src/snapshot/capture.ts`) runs `git add -A` and `write-tree` with a temporary index but the repository's own object database, so each snapshot writes unreferenced loose objects into the user's `.git/objects` (blobs of changed and untracked files, and trees). Branches, index, refs and worktrees are untouched, and `git gc` prunes such objects eventually, but it is still a write inside the user's repository, and the snapshot also captured an untracked `.claude/settings.local.json`. Task 1's manual check didn't look at objects. Approved as Task 6b (2026-12-01). Proposed fix: run the snapshot's git commands with `GIT_OBJECT_DIRECTORY` set to a Riron-owned object folder and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set to the repository's objects (read existing, write new to Riron), then a test that the repository's object folder is byte-identical after capture and export. **Decision for Sanay.**
+
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
 Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
@@ -363,6 +398,8 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 
 - **Task 5 decisions (2026-11-30, from Sanay):** corpus apps may use Express 4 and Fastify 5, pinned in their own lockfiles (no Riron dependency change); eval code lives in `packages/engine/src/eval/`; v0 reports suspected precision and suspected false positives per 100 inspections, with the confirmed KPIs printed as `n/a` until the gate (Task 10). Spec amendments: hang and crash cases accept side-effect findings (`alsoValid: "any"`), `"kind": "any"` for wrong-result, input-handling and data-integrity bugs, needs-custom-probe bugs name the revealing request, and the summary prints completed clean runs next to the false-positive rate.
 - **Task 5b and 6 decisions (2026-12-01, from Sanay):** Task 5b (mounted routers) goes before Task 6. Task 6 uses a hand-rolled MCP server for the spike; its report says how much protocol work that took, and the official SDK is revisited in Milestone 2. The forwarder may print `hookSpecificOutput.additionalContext` for UserPromptSubmit only (added to CLAUDE.md). Hand-off text makes no promise of re-running (fix verification isn't built). Both paths append to one `deliveries.jsonl`; nothing rewrites a record to add a delivery. Riron's hooks may be added to `~/riron-playground-express` for the Task 6 manual checks (back up `settings.local.json` first). After them, `claude mcp remove riron` there unless Sanay says to keep it.
+- **Milestone 2 hand-off direction (2026-12-01, from Sanay):** Path B (next-prompt context) is the primary hand-off; Path A (MCP) stays as the pull option. Because Path B is invisible in Claude Code's transcript, the Rin panel must show "sent to Claude" with the time for each delivered finding. Revisit the official MCP SDK in Milestone 2, given the 2026-07-28 spec revision (no `initialize`; Riron's hand-rolled server implements 2025-11-25).
+- **Task 6b approved (2026-12-01, from Sanay), next and high priority:** snapshot objects go to a Riron-owned object folder with the repository's objects as a read-only alternate; secret files (`.env`, `.env.*` except `.env.example` and `.env.sample`) never enter a snapshot even when not gitignored; record `promptId` from the hook's `prompt_id`. From now on every manual project-untouched check includes `.git/objects/`.
 - **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
 
 Earlier decisions:

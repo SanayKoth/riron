@@ -10,3 +10,5 @@ export * from './run/index.js';
 export * from './reference/index.js';
 export * from './probe/index.js';
 export * from './diff/index.js';
+export * from './handoff/index.js';
+export * from './mcp/config.js';
