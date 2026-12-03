@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { diffProject, projectFolderName } from '../../src/index.js';
+import { activeLeaseHeartbeats, diffProject, projectFolderName } from '../../src/index.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
 import { backdate, listDirFull } from '../helpers/gitdir.js';
 import { fixtureRecipe, makeFixture, SERVER_JS } from '../helpers/probe-fixture.js';
@@ -97,5 +97,92 @@ describe('the full diffProject flow', () => {
       "low disk space (2 GB free): Riron's object store for this project was cleared; the next snapshot rebuilds it",
     );
     expect(existsSync(join(home, 'snapshots', projectFolderName(repo), 'objects'))).toBe(false);
+  });
+
+  it('12. export retention removing exports leaves the git dir identical (timestamps included), keeps the protected exports and leaves no lease', async () => {
+    const repo = makeFixture();
+    const home = makeTempDir('riron-home-');
+    const gitDir = join(repo, '.git');
+    const project = join(home, 'snapshots', projectFolderName(repo));
+    backdate(gitDir);
+    const before = listDirFull(gitDir);
+
+    const seen = new Set<string>();
+    let last: Awaited<ReturnType<typeof diffProject>> | undefined;
+    for (let i = 0; i < 4; i++) {
+      writeRepoFile(repo, 'untracked.txt', `change ${i}`); // a different tree each time
+      last = await diffProject({
+        home,
+        projectRoot: repo,
+        recipe: fixtureRecipe,
+        probes: [],
+        exportRetention: { keepExports: 1, freeSpaceBytes: async () => 100 * GB },
+      });
+      seen.add(last.report.next.treeId);
+      expect(existsSync(join(project, last.report.next.treeId))).toBe(true); // in use until the end
+      expect(existsSync(join(project, last.report.reference.treeId))).toBe(true);
+    }
+
+    expect(seen.size).toBe(4);
+    // Cap of 1, but the newest snapshot and the current reference are protected: exactly those two remain.
+    const exports = readdirSync(project).filter((name) => /^[0-9a-f]{40}$/.test(name)).sort();
+    expect(exports).toEqual([last?.report.next.treeId, last?.report.reference.treeId].sort());
+    expect(JSON.parse(readFileSync(join(project, 'exports.state.json'), 'utf8'))).toEqual({
+      latestSnapshot: last?.report.next.treeId,
+      latestReference: last?.report.reference.treeId,
+    });
+    expect(readdirSync(join(project, 'exports.leases'))).toEqual([]);
+    expect(readdirSync(project).filter((name) => name.startsWith('exports.trash-') || name === 'exports.purge')).toEqual([]);
+    expect(listDirFull(gitDir)).toEqual(before);
+  });
+
+  it('a low-disk export retention comes back as a diff warning that never claims a removal that did not happen', async () => {
+    const repo = makeFixture();
+    const home = makeTempDir('riron-home-');
+    writeRepoFile(repo, 'untracked.txt', 'x');
+    const result = await diffProject({
+      home,
+      projectRoot: repo,
+      recipe: fixtureRecipe,
+      probes: [],
+      exportRetention: { freeSpaceBytes: async () => 4 * GB },
+    });
+    // Only the newest snapshot and the current reference exist, and both are protected.
+    expect(result.report.warnings).toContain(
+      'low disk space (4 GB free): no exports could be removed for this project (all are in use or the newest snapshot and reference)',
+    );
+    expect(result.report.warnings.some((w) => w.includes('kept only the exports in use'))).toBe(false);
+  });
+
+  it('Revision 1: diffProject heartbeats both export leases while it runs and stops the heartbeat when it returns', async () => {
+    const repo = makeFixture();
+    const home = makeTempDir('riron-home-');
+    writeRepoFile(repo, 'untracked.txt', 'x');
+    const beats = new Set<string>();
+    const before = activeLeaseHeartbeats();
+
+    const result = await diffProject({
+      home,
+      projectRoot: repo,
+      recipe: fixtureRecipe,
+      probes: [],
+      leaseHeartbeat: { intervalMs: 15, onBeat: (path) => beats.add(path) },
+    });
+
+    expect(result.report.next.treeId).not.toBe(result.report.reference.treeId);
+    expect([...beats].map((path) => path.split('/').pop()?.split('.')[0]).sort()).toEqual([result.report.next.treeId, result.report.reference.treeId].sort());
+    expect(activeLeaseHeartbeats()).toBe(before); // stopped: no timer left running
+    expect(readdirSync(join(home, 'snapshots', projectFolderName(repo), 'exports.leases'))).toEqual([]);
+  });
+
+  it('Revision 1: a failing diffProject also stops the heartbeat', async () => {
+    const repo = makeFixture();
+    const home = makeTempDir('riron-home-');
+    const before = activeLeaseHeartbeats();
+    await expect(
+      diffProject({ home, projectRoot: repo, rev: 'no-such-revision', recipe: fixtureRecipe, probes: [], leaseHeartbeat: { intervalMs: 15 } }),
+    ).rejects.toThrow();
+    expect(activeLeaseHeartbeats()).toBe(before);
+    expect(readdirSync(join(home, 'snapshots', projectFolderName(repo), 'exports.leases'))).toEqual([]);
   });
 });

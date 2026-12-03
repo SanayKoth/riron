@@ -107,7 +107,9 @@ describe('handoff accept', () => {
     // A different finding is fine.
     expect((await run(home, root, ['accept', root, '--finding', '2', '--via', 'mcp', '--yes'])).code).toBe(0);
 
-    const first = listRecords(projectHandoffDir(home, root))[0]!;
+    // Pick finding 1's record by its finding number, not by position: both records can share a
+    // createdAt millisecond, and then listRecords orders them by their random ids.
+    const first = listRecords(projectHandoffDir(home, root)).find((record) => record.finding === 1)!;
     expect((await run(home, root, ['withdraw', first.id])).code).toBe(0);
     expect((await run(home, root, args)).code).toBe(0);
     expect(listRecords(projectHandoffDir(home, root))).toHaveLength(3);
@@ -146,7 +148,11 @@ describe('handoff list, show and withdraw', () => {
     expect((await run(home, root, ['list', root])).out).toBe('no accepted findings for this project.');
     await run(home, root, ['accept', root, '--finding', '1', '--via', 'prompt', '--yes']);
     await run(home, root, ['accept', root, '--finding', '2', '--via', 'mcp', '--yes']);
-    const [first, second] = listRecords(projectHandoffDir(home, root)) as [ReturnType<typeof listRecords>[number], ReturnType<typeof listRecords>[number]];
+    // Pick by `via`, not by position: both records can share a createdAt millisecond, and then
+    // listRecords orders them by their random ids.
+    const records = listRecords(projectHandoffDir(home, root));
+    const first = records.find((record) => record.via === 'prompt') as ReturnType<typeof listRecords>[number];
+    const second = records.find((record) => record.via === 'mcp') as ReturnType<typeof listRecords>[number];
     const dir = projectHandoffDir(home, root);
     appendDelivery(dir, { handoffId: first.id, via: 'prompt', at: '2026-12-01T12:34:56.000Z', sessionId: 'sess-9' });
     const listed = await run(home, root, ['list', root]);

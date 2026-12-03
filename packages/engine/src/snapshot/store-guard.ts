@@ -76,7 +76,7 @@ export async function freeSpaceBytes(path: string): Promise<number> {
   return Number(info.bavail) * Number(info.bsize);
 }
 
-const formatGb = (bytes: number): string => String(Number((bytes / GB).toFixed(1)));
+export const formatGb =(bytes: number): string => String(Number((bytes / GB).toFixed(1)));
 
 /** `lastUsed` as a number for sorting; a store without `objects.lastUsed` counts as oldest. */
 async function lastUsedMs(root: string): Promise<number> {

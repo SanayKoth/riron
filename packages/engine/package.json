@@ -25,7 +25,8 @@
     "handoff": "tsx src/cli/handoff.ts",
     "mcp-config": "tsx src/cli/mcp-config.ts",
     "eval": "tsx src/cli/eval.ts",
-    "eval:score": "tsx src/cli/eval.ts score"
+    "eval:score": "tsx src/cli/eval.ts score",
+    "eval:pin": "tsx src/cli/eval.ts pin"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

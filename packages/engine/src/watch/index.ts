@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { SNAPSHOTS_DIR, ensureHome, ensureToken, removeEngineInfo, writeEngineInfo } from '../home/index.js';
 import { collectPromptContext } from '../handoff/deliver.js';
@@ -7,8 +6,17 @@ import { startHookServer } from '../server/index.js';
 import type { HookEvent, HookServer } from '../server/index.js';
 import { SettleManager } from '../settle/index.js';
 import type { Clock, SettleEvent, SettledInfo, WatcherFactory } from '../settle/index.js';
-import { captureSnapshot, cleanupIncompleteExports, disposeSnapshot, exportSnapshot } from '../snapshot/index.js';
-import type { StoreGuardOptions } from '../snapshot/index.js';
+import {
+  applyExportRetention,
+  captureSnapshot,
+  cleanupIncompleteExports,
+  disposeSnapshot,
+  exportSnapshot,
+  recordExportState,
+  releaseExport,
+  useExport,
+} from '../snapshot/index.js';
+import type { ExportRetentionOptions, StoreGuardOptions } from '../snapshot/index.js';
 
 
 export interface WatchOptions {
@@ -23,6 +31,8 @@ export interface WatchOptions {
   onSettledHandled?: (outcome: SettledOutcome) => void;
   /** Overrides for the object store's disk guards (tests inject free space and sizes). */
   storeGuard?: StoreGuardOptions;
+  /** Overrides for export retention (tests inject free space, sizes and limits). */
+  exportRetention?: ExportRetentionOptions;
 }
 
 export type SettledOutcome =
@@ -88,17 +98,25 @@ export async function startWatch(options: WatchOptions = {}): Promise<WatchEngin
       }
       const snapshot = await captureSnapshot(settled.projectRoot, { objectRoot: projectDir, snapshotsRoot });
       try {
-        const destDir = join(projectDir, snapshot.treeId);
         for (const warning of snapshot.warnings) log(`warning: ${warning}`);
-        if (existsSync(destDir)) {
-          log(`snapshot ${snapshot.treeId} already exported, skipping: ${destDir}`);
-          return { status: 'skipped', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
+        // The export is leased only while it is made (or found), then retention may judge it.
+        const lease = await useExport(projectDir, snapshot.treeId, (dest) => exportSnapshot(snapshot, dest));
+        const { exportDir: destDir, created } = lease;
+        try {
+          await recordExportState(projectDir, { latestSnapshot: snapshot.treeId });
+        } finally {
+          await releaseExport(lease);
         }
-        await exportSnapshot(snapshot, destDir);
-        log(`exported snapshot ${snapshot.treeId} to ${destDir}`);
-        return { status: 'exported', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
+        if (created) log(`exported snapshot ${snapshot.treeId} to ${destDir}`);
+        else log(`snapshot ${snapshot.treeId} already exported, skipping: ${destDir}`);
+        return created
+          ? { status: 'exported', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings }
+          : { status: 'skipped', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
       } finally {
         for (const warning of (await disposeSnapshot(snapshot, options.storeGuard)).warnings) log(`warning: ${warning}`);
+        const retention = await applyExportRetention(projectDir, options.exportRetention);
+        for (const path of retention.removed) log(`removed old export ${path}`);
+        for (const warning of retention.warnings) log(`warning: ${warning}`);
       }
     } catch (error) {
       // An interrupted export leaves a marker; make the next export re-run the cleanup.

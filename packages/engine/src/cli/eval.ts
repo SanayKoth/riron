@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DepsInstallError } from '../eval/deps.js';
 import { loadCorpus } from '../eval/corpus.js';
+import { PinError, applyEvalRetention, describeEvalRetention, setPinned } from '../eval/retention.js';
 import { SelectionError, runCorpus } from '../eval/runner.js';
 import { formatSummary, score } from '../eval/score.js';
 import type { RunResults } from '../eval/types.js';
@@ -12,6 +13,7 @@ const USAGE = [
   'Usage (from packages/engine):',
   '  pnpm run eval [--app <name>] [--case <id>] [--repeat N] [--json]',
   '  pnpm run eval:score <results.json> [--json]',
+  '  pnpm run eval:pin <result-folder-name> [--remove]',
 ].join('\n');
 const SANDBOX_NOTE = 'Note: runs are not sandboxed; only run projects you trust.';
 const MAX_REPEAT = 20;
@@ -36,6 +38,22 @@ function scoreCommand(file: string | undefined, json: boolean, base: string): nu
   const scored = score(results, loadCorpus());
   console.log(json ? JSON.stringify(scored, null, 2) : formatSummary(scored));
   return 0;
+}
+
+async function pinCommand(name: string | undefined, remove: boolean): Promise<number> {
+  if (name === undefined) throw new UsageError('eval:pin needs the name of a result folder, for example 20261203T031327Z-93f08f5e');
+  const home = ensureHome(resolveHomeDir());
+  try {
+    const changed = await setPinned(home, basename(name), { remove });
+    console.log(changed ? `${remove ? 'unpinned' : 'pinned'} ${basename(name)}` : `${basename(name)} was ${remove ? 'not pinned' : 'already pinned'}`);
+    return 0;
+  } catch (error) {
+    if (error instanceof PinError) {
+      console.error(error.message);
+      return 2;
+    }
+    throw error;
+  }
 }
 
 async function runCommand(
@@ -88,6 +106,12 @@ async function runCommand(
     console.log(`wall-clock time: ${seconds(performance.now() - began)}`);
   }
   console.error(`results: ${outputDir}`);
+  // Housekeeping after the results are written: the newest 20 result folders, the pinned ones, and the current dependency caches stay.
+  try {
+    log(describeEvalRetention(await applyEvalRetention({ home, corpus })));
+  } catch (error) {
+    console.error(`warning: eval retention failed: ${(error as Error).message}`);
+  }
   return results.runs.some((run) => run.status === 'error') ? 2 : 0;
 }
 
@@ -101,6 +125,7 @@ async function main(): Promise<number> {
         case: { type: 'string' },
         repeat: { type: 'string' },
         json: { type: 'boolean' },
+        remove: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -116,6 +141,13 @@ async function main(): Promise<number> {
   const json = values.json === true;
   const base = process.env.INIT_CWD ?? process.cwd(); // pnpm runs scripts from the package folder
   try {
+    if (positionals[0] === 'pin') {
+      if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined || json) {
+        throw new UsageError('eval:pin takes only a result folder name and --remove');
+      }
+      return await pinCommand(positionals[1], values.remove === true);
+    }
+    if (values.remove === true) throw new UsageError('--remove only goes with eval:pin');
     if (positionals[0] === 'score') {
       if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined) {
         throw new UsageError('eval:score takes only a results.json and --json');

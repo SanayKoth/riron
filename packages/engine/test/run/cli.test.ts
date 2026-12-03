@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -127,6 +127,29 @@ describe('run CLI', () => {
     await waitUntilDead(pid, 5000);
     expect(readdirSync(join(home, 'runs'))).toEqual([]);
     expect(cli.output()).toContain('stopped; run folder removed');
+  }, 60_000);
+
+  it('keeps its export lease alive with a heartbeat while the app runs, and removes it on exit', async () => {
+    const home = makeTempDir('riron-home-');
+    const pidsDir = makeTempDir('riron-pids-');
+    const { repo, recipeFile } = makeProject(pidsDir);
+
+    const cli = runCli([repo, '--recipe', recipeFile], home, { RIRON_LEASE_HEARTBEAT_MS: '1000' });
+    await waitFor(() => cli.output().includes('Press Ctrl-C'), 30_000, 'the CLI to be ready');
+    const leaseFile = (): string | undefined => {
+      const project = join(home, 'snapshots', readdirSync(join(home, 'snapshots'))[0] as string);
+      const dir = join(project, 'exports.leases');
+      const name = existsSync(dir) ? readdirSync(dir)[0] : undefined;
+      return name === undefined ? undefined : join(dir, name);
+    };
+    const lease = leaseFile() as string;
+    expect(lease).toBeDefined();
+    const first = statSync(lease).mtimeMs;
+    await waitFor(() => statSync(lease).mtimeMs > first, 10_000, 'the lease to be refreshed');
+
+    cli.signal('SIGINT');
+    expect(await cli.exit).toBe(0); // exits normally: the timer does not keep it alive
+    expect(existsSync(lease)).toBe(false);
   }, 60_000);
 
   it('uses a recipe suggested from package.json when --recipe is missing', async () => {

@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-12-02. Read this first when picking up the project. Keep this date current on every edit.
+Last updated: 2026-12-03. Read this first when picking up the project. Keep this date current on every edit.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -34,9 +34,9 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified; committed `9283e64`, pushed (approved 2026-11-30) | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
 | 5b | Discovery resolves mounted routers; eval dirty-check scope (`docs/tasks/task-05b.md`) | Accepted; Verified; committed `1177833`, pushed (approved 2026-12-01) | Backlog item promoted; success = both refactor cases show the base app's probes, all `same`, the rest of the corpus unchanged |
 | 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | Accepted with limitations; Verified; committed `bca8219`, pushed (approved 2026-12-01) | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
-| 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Accepted; Verified 2026-12-02; committed together with 6b/6c (approved 2026-12-02) | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example`, `.env.sample` and `.env.template`) never in a snapshot or run copy |
-| 6c | Persistent per-project object store, no alternates; `.git` byte-identical including timestamps; test hygiene (`docs/tasks/task-06c.md`) | Accepted; Verified 2026-12-02; committed together with 6b/6c (approved 2026-12-02) | Capture never consults the repository's objects; whole git common dir identical in content and mtimes; store capped and safe under concurrent captures |
-| 6d | Retention for snapshot and reference exports, and eval results (`docs/tasks/task-06d.md`; before Task 7) | Next: approved 2026-12-02 (N = 10, 1 GB per project, separate budgets); spec drafted, awaiting review | Today nothing removes complete exports in `<home>/snapshots/<project>/<treeId>/` (only incomplete ones), and `<home>/evals/` has no retention either. Keep the newest N per project, never one in use, under the same disk floor |
+| 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Accepted; Verified 2026-12-02; committed `e3da626` together with 6b/6c, pushed (approved 2026-12-02) | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example`, `.env.sample` and `.env.template`) never in a snapshot or run copy |
+| 6c | Persistent per-project object store, no alternates; `.git` byte-identical including timestamps; test hygiene (`docs/tasks/task-06c.md`) | Accepted; Verified 2026-12-02; committed `e3da626` together with 6b/6c, pushed (approved 2026-12-02) | Capture never consults the repository's objects; whole git common dir identical in content and mtimes; store capped and safe under concurrent captures |
+| 6d | Retention for snapshot and reference exports, and eval results (`docs/tasks/task-06d.md`; before Task 7) | Accepted; Verified 2026-12-03 (Revisions 1 and 2); committed and pushed (approved 2026-12-03) | Today nothing removes complete exports in `<home>/snapshots/<project>/<treeId>/` (only incomplete ones), and `<home>/evals/` has no retention either. Keep the newest N per project, never one in use, under the same disk floor |
 | 7 | Fast checks and reference cache | Planned | |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
@@ -407,6 +407,53 @@ Notes: the low-disk floor uses real `statfs` in tests that don't inject it, so t
 
 Classification: **accepted.**
 
+## Task 6d review, first pass (2026-12-03)
+
+Subagent (Sonnet) reported 535 tests (402 main + 133 timing). It ran the corpus in a temp home because its auto-mode classifier denied the real-home run. My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | New `src/snapshot/export-retention.ts`, `src/eval/retention.ts` and tests; `store.ts` helpers shared (`createExclusive`, `errorCode`, `isDead`, `listLiveLeases(dir, now, pidOf)`, `takeMarker(markerPath)`), with 6c's tests unchanged. Lockfile unchanged; `package.json` adds `eval:pin` |
+| 2 | Protocol | `acquireExport` takes the lease, then checks the marker, backs off and retries (as `acquireStore` does). Retention takes the marker, then lists leases, then renames. The both-sides comment is present, including the gap Sanay found. Test 4b uses `afterMarker` and `afterListing` hooks with three deterministic cases; the subagent confirmed it has teeth by disabling the marker check (A, C and the timeout tests fail) |
+| 3 | Ordering (Sanay's check) | Pass: `diffProject` records `latestSnapshot` after the new export, then `exportReference` records `latestReference`, then retention runs; `watch` records state before retention (its lease is released first, so state alone protects the newest). The `snapshot` CLI exports only to a user-chosen destination, so no retention (accepted deviation) |
+| 4 | Lease age (Sanay's check) | **Not guaranteed:** export leases use the shared 1-hour `LEASE_MAX_AGE_MS` and nothing refreshes them; recipe validation has no upper bound on `maxRunMs` or `startTimeoutMs`. Revision 1 adds a 5-minute heartbeat in `diffProject` and the `run` CLI |
+| 5 | Typecheck and tests, twice | Pass: 2/2 clean; 535/535 both times (114 s each); global setup clean |
+| 6 | Eval in the real home | Pass: `20261203T155153Z-8ba4a14a`, 155.4 s; 42 cases identical to the baseline (outcomes, findings, probe verdicts); "retention: nothing to remove"; 11 result folders; pinned baseline present |
+
+Pre-existing race found by the subagent: `cleanupIncompleteExports` deletes exports still marked `.riron-incomplete` even while another process builds them. Fixed in Revision 1 (skip when a live lease exists; my call, since leases make it a one-line check).
+
+Accepted decisions and deviations: pinned folders don't count toward the 20; retention runs once per `diff`, at the end of `exportReference`; the eval-deps cleanup only touches `deps/<name>-<12hex>`; `exports.state.json` read-merge-write can lose a concurrent update (worst case a slightly older export is protected); one existing expectation (`watch/integration` folder count) now excludes `exports.*`.
+
+Manual checks are pending until Sanay restarts the Mac (swap at 4.8 of 6 GB during these runs).
+
+## Task 6d review, Revision 1 (2026-12-03)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Code | `startLeaseHeartbeat`: 5-minute `unref`'d interval (`LEASE_HEARTBEAT_MS`, asserted at most a quarter of `LEASE_MAX_AGE_MS`), no overlapping beats, a failed lease file logged once and skipped, `stop` idempotent, `activeLeaseHeartbeats()` counter for tests. `diffProject` starts it after the new-export lease, adds the reference lease, and stops it first in the outer `finally`; the `run` CLI starts it after `useExport` and stops it in the `finally` around the app's lifetime. `cleanupIncompleteExports` skips tree ids with a live lease |
+| 2 | Typecheck and tests | Typecheck 2/2 clean. Run 1: 543/543 (407 + 136), 115 s. Run 2: 542/543, 206 s; `test/probe/cli.test.ts` "--probes reads a probes file; --reference picks the revision" failed (a Task 4 test 6d didn't touch) and passed 4/4 when rerun alone. Treated as load-related |
+| 3 | Corpus `20261203T160740Z-fb2ad0aa` | **Inconclusive (machine under load):** 289 s instead of about 155 s. Two cases differ from the baseline: `todo-api/bug-post-unhandled-rejection` could-not-verify ("the reference did not start (start-timeout)", 78 s), and **a false positive** on `notes-app/clean-baseline` (`notes --help` timed out with SIGTERM in the new version only, 60 s). 6d doesn't touch probing or comparison, and the same code matched the baseline 15 minutes earlier (`20261203T155153Z-8ba4a14a`). To be rerun after the restart |
+
+Accepted deviation: `RIRON_LEASE_HEARTBEAT_MS` (positive integers only; otherwise the 5-minute default) lets the `run` CLI child-process test see a refresh; it's a test hook in shipped code. Nit: no lower bound, so a user could set 1 ms. The reference lease isn't covered by the heartbeat only while the reference export is being created (seconds).
+
+**Engine finding (for Task 10):** a probe that times out only in the new version, because the machine is slow, becomes a suspected `new-failure` finding: a false positive under load. The gate's repeated runs (plan: "the reference must pass and the new version must fail … on repeated runs") are meant to filter it; until then, load-induced flakes show up as findings. Track in the flake-rate KPI.
+
+## Task 6d review, Revision 2 and final checks (2026-12-03, after Sanay's restart)
+
+Revision 2 (found by Sanay): `exportSnapshot` built exports in place (`.riron-incomplete` inside the final folder) and `useExport` only checked `existsSync`, so a second user of the same tree id could clone a half-built export (pre-existing since Task 4; parallel inspections share the reference tree). Now `useExport` builds into `.export-tmp-<treeId>-<random>` under its lease and renames into place; on `EEXIST`/`ENOTEMPTY` it deletes its temp folder and uses the existing, complete export; a final-name folder that still has `.riron-incomplete` counts as missing (rebuilt by the user whose lease name sorts first; others wait, so two users can't block each other); `cleanupIncompleteExports` removes `.export-tmp-*` older than 1 hour with no live lease; `RIRON_LEASE_HEARTBEAT_MS` has a 1,000 ms floor.
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Code review of `useExport` | Pass: complete export used; leftover rebuilt by the lowest lease name only; temp build then atomic rename; a lost race deletes the temp folder and looks again; on error the temp folder is removed and the lease released |
+| 2 | Typecheck and tests | Run 1: 550/550 (414 + 136). Run 2: one failure in `test/handoff/cli.test.ts` "list shows … deliveries from the log" (a Task 6 test), passed 5/5 alone. **Cause found:** the test assumed `listRecords` returns the two records in acceptance order; both can share a `createdAt` millisecond, and then the sort falls back to the random id. Test-only fix (by me): pick the records by `via`. Then typecheck 2/2 clean and 550/550 twice (115 s each) |
+| 3 | Corpus `20261203T230712Z-913f589c` | Pass: 153.2 s; all 42 cases identical to the baseline (outcomes, findings, probe verdicts); "retention: nothing to remove"; 13 result folders; pinned baseline present. This replaces the load-affected Revision 1 run |
+| 4 | `~/riron-playground-express`: full `.git` listing; 12 `diff` runs on distinct uncommitted changes, run 6 as two `diff`s started together on the same tree (shared new and reference exports) | Pass: every run exit 0; the parallel pair both exit 0 with 0 suspected findings (no spurious fails-to-start or could-not-verify); exports 9 before, 10 after (trimmed), with `latestSnapshot` and `latestReference` from `exports.state.json` both present; no `.export-tmp-*`, `exports.trash-*`, purge marker or leases left; `.git` 0 of 81 entries changed (timestamps included); `server.js` restored and the playground clean |
+| 5 | Pinned eval baseline | Present after eval retention ran. With 13 folders, retention had nothing to remove, so the pin itself is covered by the unit tests, not by this run |
+
+Accepted deviations: lease-name tie-break for a leftover incomplete folder; `exportReference` has a test-only `beforeBuild` option; one existing expectation changed (the `run` CLI heartbeat test uses `RIRON_LEASE_HEARTBEAT_MS=1000` because of the new floor).
+
+Classification: **accepted** (6d with Revisions 1 and 2).
+
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
 Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it bites a Milestone 1 tester; every item is only an M1 risk if a tester is not on macOS (recommendation: M1 testers on macOS).
@@ -437,6 +484,7 @@ Not fixed yet; fixes go in Milestone 2 task 10 unless marked. "M1 risk" means it
   - 2026-11-19 later: kills came back (2 typechecks, plus a Vitest worker start timeout). Crash reports say "Taskgated Invalid Signature". Cause: memory and disk exhaustion (swap 7.4/8 GB, 4.4 GB disk free). Fix is on the machine side (restart, free disk), not in the repo.
   - 2026-11-28, after Sanay's restart: swap 580 MB (was 6.3 GB), 53% memory free, but disk still 98% full (5.2 GB free, then 4.8 GB). Two full cycles: typecheck passed once and was SIGKILLed once (crash report `tsc-2026-11-28-173919.ips`, "Taskgated Invalid Signature", killed 21 s into the run, responsible process Electron, i.e. the translocated VS Code). Tests 183/183 both times; worker startup still about 8 to 9 s. tsc alone: 6/6 clean. Not gone: it happens under load. Suspects: VS Code running translocated, and the nearly full disk. Next: move VS Code to /Applications and free disk to 20 GB or more; if kills continue, propose TypeScript 5.x (plain JS) for typecheck (a dependency change, needs approval).
   - 2026-11-29: Sanay freed disk (14 GB free, 93%) and moved VS Code to /Applications (no longer translocated; still version 1.94.0, needs updating). Two full cycles: typecheck 2/2 clean, tests 183/183 twice, no new tsc/esbuild crash reports, no kills in the logs. Looks fixed; keep watching. Worker startup is still about 8 s per test file.
+  - 2026-12-03: Sanay freed about 50 GB more: 46 GB free (76% used). Disk pressure should no longer cause flaky tests or `tsc` kills. Memory pressure still can (8 GB RAM; 3.4 of 4 GB swap in use today; the Task 6 subagent's slow, flaky timing run coincided with high swap and a parallel eval). Keep running the eval and the test suite one at a time.
 
 ## Decisions log
 
@@ -469,6 +517,8 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 - **Object timestamps: option B (2026-12-02, from Sanay), as Task 6c.** Capture uses no alternates; `GIT_OBJECT_DIRECTORY` is a persistent Riron-owned store per project (`<home>/snapshots/<projectFolder>/objects`), reused across captures. Reason against accepting timestamp updates: backup and sync tools (Time Machine, iCloud) re-copy touched files, often the repository's large pack file, after every agent turn. "Never modify" holds for timestamps too; CLAUDE.md now says so explicitly. Reference exports stay read-only against the repository. Commit 6b and 6c together after 6c is verified, then make the single eval baseline.
 - **Task 6c approved (2026-12-02, from Sanay)**, including the lease protocol, plus disk guards: a global budget across all project stores (default 2 GB; least-recently-used stores purged first, other projects before this one, never one with a live lease) and a low-disk floor (free space on the Riron home under 5 GB purges this project's store after export, with a warning). Task 6d (export retention) goes before Task 7.
 - **Task 6d approved (2026-12-02, from Sanay):** keep the newest 10 exports per project or stay under 1 GB of exports per project, whichever keeps fewer, always keeping in-use exports, the newest snapshot export and the current reference export. The 1 GB is a named constant, overridable in tests. Budgets stay separate (option A): the 2 GB global budget covers object stores only. Tasks 6b and 6c committed together (approved 2026-12-02).
+- **Task 6d spec approved (2026-12-03, from Sanay)**, with one fix: export users must also check `exports.purge` after taking their lease (release, wait 100 ms, retry up to 30 s, like `acquireStore`). My draft let retention check for a lease, find none, and rename the export while a user leased and confirmed it in the gap. A deterministic test pauses retention after its lease check.
+- **Task 6d verification additions (2026-12-03, from Sanay; no changes mid-run):** (1) Lease age vs. inspection length: leases older than `LEASE_MAX_AGE_MS` (1 hour) are dropped even with a live pid, but `diffProject` holds export leases for the whole inspection. Preliminary reading of the code: with defaults, each run is capped by `maxRunMs` (10 minutes from spawn) and the three runs are sequential, so about 30 minutes plus clones; but recipe validation accepts any positive `startTimeoutMs` and `maxRunMs` (`src/run/recipe.ts`, no upper bound) and probes may set up to 5 minutes, so under 1 hour is not guaranteed. Unless the review shows otherwise, request a heartbeat (`diffProject` touches its lease files before each run) as a 6d revision, and note it for Task 7 (dependency installs). (2) Confirm `exports.state.json` is written before retention runs on every path (snapshot export, `exportReference`, `watch`, the `snapshot` CLI). Sanay restarts the Mac and closes heavy apps before the manual checks.
 - **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
 
 Earlier decisions:
@@ -498,7 +548,7 @@ Earlier decisions:
 
 ## Test machines
 
-- **Sanay's Mac:** MacBook Air, 8 GB RAM, 8 cores, macOS 26.6.2. The primary development and Milestone 1 machine.
+- **Sanay's Mac:** MacBook Air, 8 GB RAM, 8 cores, macOS 26.6.2. The primary development and Milestone 1 machine. Disk: 46 GB free of 228 GB (76% used) on 2026-12-03, after Sanay freed about 50 GB (it was 97% full, 7–8 GB free). Memory is still tight: 3.4 of 4 GB swap in use on 2026-12-03.
 - **Sanay's Windows PC (RTX 4060, i5-13400F, 16 GB RAM):** the Windows test machine for Milestone 2 task 10 (cross-platform pass) and the local-model test machine for Task 8. Exact GPU memory, free disk and Windows version to come.
 
 ## Open items for Sanay

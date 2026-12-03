@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -94,5 +94,28 @@ describe('eval CLI', () => {
     const { code, stderr } = await runCli(args, makeTempDir('riron-home-'));
     expect(code).toBe(2);
     expect(stderr).toContain('Usage');
+  });
+
+  it('eval:pin adds and removes a result folder, and refuses a missing one', async () => {
+    const home = makeTempDir('riron-home-');
+    const name = '20260101T000000Z-0000000a';
+    mkdirSync(join(home, 'evals', name), { recursive: true });
+
+    const add = await runCli(['pin', name], home);
+    expect(add.code).toBe(0);
+    expect(add.stdout).toContain(`pinned ${name}`);
+    expect(readFileSync(join(home, 'evals', 'pinned.txt'), 'utf8')).toBe(`${name}\n`);
+
+    const missing = await runCli(['pin', '20260101T000000Z-0000000b'], home);
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain('no result folder');
+
+    const remove = await runCli(['pin', name, '--remove'], home);
+    expect(remove.code).toBe(0);
+    expect(remove.stdout).toContain(`unpinned ${name}`);
+    expect(readFileSync(join(home, 'evals', 'pinned.txt'), 'utf8')).toBe('');
+
+    expect((await runCli(['pin'], home)).code).toBe(2);
+    expect((await runCli(['--remove'], home)).code).toBe(2);
   });
 });

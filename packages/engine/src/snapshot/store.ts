@@ -53,12 +53,12 @@ export const storePaths = (root: string) => ({
   marker: join(root, PURGE_MARKER),
 });
 
-function errorCode(error: unknown): string | undefined {
+export function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
 }
 
 /** Creates `file` exclusively (O_EXCL). False when it already exists. */
-async function createExclusive(file: string, content: string): Promise<boolean> {
+export async function createExclusive(file: string, content: string): Promise<boolean> {
   try {
     await writeFile(file, content, { flag: 'wx', mode: 0o600 });
     return true;
@@ -126,7 +126,7 @@ async function ensureStore(root: string): Promise<void> {
   await writeFile(paths.lastUsed, stamp);
 }
 
-function isDead(pid: number): boolean {
+export function isDead(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return false;
@@ -135,34 +135,43 @@ function isDead(pid: number): boolean {
   }
 }
 
-/** Removes leases whose process is gone or that are over an hour old; returns how many are live. */
-async function countLiveLeases(root: string, now: number): Promise<number> {
-  const dir = storePaths(root).leases;
+/** The process id in an object-store lease name `<pid>-<random>`. */
+const storeLeasePid = (name: string): string | undefined => /^(\d+)-/.exec(name)?.[1];
+
+/**
+ * Removes leases in `dir` whose process is gone or that are over an hour old; returns the names of
+ * the live ones. `pidOf` reads the process id out of a lease name (Task 6d's export leases use
+ * another name shape and share this function).
+ */
+export async function listLiveLeases(
+  dir: string,
+  now: number,
+  pidOf: (name: string) => string | undefined = storeLeasePid,
+): Promise<string[]> {
   let names: string[];
   try {
     names = await readdir(dir);
   } catch (error) {
-    if (errorCode(error) === 'ENOENT') return 0;
+    if (errorCode(error) === 'ENOENT') return [];
     throw error;
   }
-  let live = 0;
+  const live: string[] = [];
   for (const name of names) {
     const file = join(dir, name);
     const info = await stat(file).catch(() => null);
     if (info === null) continue;
-    const pid = /^(\d+)-/.exec(name)?.[1];
+    const pid = pidOf(name);
     if (now - info.mtimeMs > LEASE_MAX_AGE_MS || (pid !== undefined && isDead(Number(pid)))) {
       await rm(file, { force: true });
     } else {
-      live += 1;
+      live.push(name);
     }
   }
   return live;
 }
 
-/** Takes the purge marker (O_EXCL). A stale marker (killed engine) is removed and taken over. */
-async function takeMarker(root: string, now: number): Promise<boolean> {
-  const marker = storePaths(root).marker;
+/** Takes the purge marker file (O_EXCL). A stale marker (killed engine) is removed and taken over. */
+export async function takeMarker(marker: string, now: number): Promise<boolean> {
   const stamp = `${process.pid} ${new Date(now).toISOString()}\n`;
   if (await createExclusive(marker, stamp)) return true;
   const info = await stat(marker).catch(() => null);
@@ -187,10 +196,10 @@ export type PurgeOutcome = 'purged' | 'in-use' | 'busy' | 'absent';
 export async function purgeStore(root: string, options: { now?: number } = {}): Promise<PurgeOutcome> {
   const now = options.now ?? Date.now();
   const paths = storePaths(root);
-  if (!(await takeMarker(root, now))) return 'busy';
+  if (!(await takeMarker(paths.marker, now))) return 'busy';
   let trash: string | undefined;
   try {
-    if ((await countLiveLeases(root, now)) > 0) return 'in-use';
+    if ((await listLiveLeases(paths.leases, now)).length > 0) return 'in-use';
     if ((await stat(paths.store).catch(() => null)) === null) {
       await rm(paths.created, { force: true });
       return 'absent';

@@ -154,8 +154,9 @@ describe('watch integration (real repo, server, forwarder and fs.watch)', () => 
     expect(existsSync(stale)).toBe(false);
     expect(readdirSync(projectDir).filter((n) => n.startsWith('.objects-'))).toEqual([]);
     expect(lines.some((l) => l.includes('already exported'))).toBe(true);
-    // One export folder; the rest is the project's object store and its bookkeeping files.
-    expect(readdirSync(projectDir).filter((n) => !n.startsWith('objects'))).toHaveLength(1);
+    // One export folder; the rest is the project's object store and the export bookkeeping (exports.state.json, exports.leases).
+    expect(readdirSync(projectDir).filter((n) => !n.startsWith('objects') && !n.startsWith('exports.'))).toHaveLength(1);
+    expect(readdirSync(join(projectDir, 'exports.leases'))).toEqual([]);
     expect(readdirSync(join(projectDir, 'objects.leases'))).toEqual([]);
   });
 
