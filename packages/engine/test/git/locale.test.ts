@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { captureSnapshot } from '../../src/index.js';
+import { captureSnapshot, disposeSnapshot } from '../../src/index.js';
 import { buildGitEnv } from '../../src/git/run.js';
-import { commitAll, createRepo, git, writeRepoFile } from '../helpers/git.js';
+import { commitAll, createRepo, git, makeTempDir, writeRepoFile } from '../helpers/git.js';
 import { join } from 'node:path';
 
 describe('git locale hardening', () => {
@@ -29,7 +29,8 @@ describe('git locale hardening', () => {
     vi.stubEnv('LC_ALL', 'de_DE.UTF-8');
     vi.stubEnv('LANGUAGE', 'de');
     try {
-      const snapshot = await captureSnapshot(repo);
+      const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
+      await disposeSnapshot(snapshot);
       expect(snapshot.warnings).toHaveLength(1);
       expect(snapshot.warnings[0]).toContain('scaffold');
     } finally {

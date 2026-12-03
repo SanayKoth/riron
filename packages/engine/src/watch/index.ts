@@ -7,7 +7,8 @@ import { startHookServer } from '../server/index.js';
 import type { HookEvent, HookServer } from '../server/index.js';
 import { SettleManager } from '../settle/index.js';
 import type { Clock, SettleEvent, SettledInfo, WatcherFactory } from '../settle/index.js';
-import { captureSnapshot, cleanupIncompleteExports, exportSnapshot } from '../snapshot/index.js';
+import { captureSnapshot, cleanupIncompleteExports, disposeSnapshot, exportSnapshot } from '../snapshot/index.js';
+import type { StoreGuardOptions } from '../snapshot/index.js';
 
 
 export interface WatchOptions {
@@ -20,6 +21,8 @@ export interface WatchOptions {
   watcherFactory?: WatcherFactory;
   /** Called after every settled project has been handled (exported, skipped or failed). */
   onSettledHandled?: (outcome: SettledOutcome) => void;
+  /** Overrides for the object store's disk guards (tests inject free space and sizes). */
+  storeGuard?: StoreGuardOptions;
 }
 
 export type SettledOutcome =
@@ -83,16 +86,20 @@ export async function startWatch(options: WatchOptions = {}): Promise<WatchEngin
         const removed = await cleanupIncompleteExports(projectDir);
         for (const path of removed) log(`removed incomplete export ${path}`);
       }
-      const snapshot = await captureSnapshot(settled.projectRoot);
-      const destDir = join(projectDir, snapshot.treeId);
-      for (const warning of snapshot.warnings) log(`warning: ${warning}`);
-      if (existsSync(destDir)) {
-        log(`snapshot ${snapshot.treeId} already exported, skipping: ${destDir}`);
-        return { status: 'skipped', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
+      const snapshot = await captureSnapshot(settled.projectRoot, { objectRoot: projectDir, snapshotsRoot });
+      try {
+        const destDir = join(projectDir, snapshot.treeId);
+        for (const warning of snapshot.warnings) log(`warning: ${warning}`);
+        if (existsSync(destDir)) {
+          log(`snapshot ${snapshot.treeId} already exported, skipping: ${destDir}`);
+          return { status: 'skipped', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
+        }
+        await exportSnapshot(snapshot, destDir);
+        log(`exported snapshot ${snapshot.treeId} to ${destDir}`);
+        return { status: 'exported', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
+      } finally {
+        for (const warning of (await disposeSnapshot(snapshot, options.storeGuard)).warnings) log(`warning: ${warning}`);
       }
-      await exportSnapshot(snapshot, destDir);
-      log(`exported snapshot ${snapshot.treeId} to ${destDir}`);
-      return { status: 'exported', settled, treeId: snapshot.treeId, destDir, warnings: snapshot.warnings };
     } catch (error) {
       // An interrupted export leaves a marker; make the next export re-run the cleanup.
       cleanedProjects.delete(projectDir);
@@ -131,7 +138,7 @@ export async function startWatch(options: WatchOptions = {}): Promise<WatchEngin
     promptContext: (event) =>
       event.cwd === undefined
         ? undefined
-        : collectPromptContext({ home, cwd: event.cwd, ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }), log }),
+        : collectPromptContext({ home, cwd: event.cwd, ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }), ...(event.promptId === undefined ? {} : { promptId: event.promptId }), log }),
   });
 
   try {

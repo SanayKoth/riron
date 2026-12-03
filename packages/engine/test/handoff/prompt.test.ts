@@ -161,6 +161,37 @@ describe('Path B: prompt-submit answers', () => {
     expect((await postEvent(watch.port, ensureToken(home), { hook_event_name: 'SubagentStop', session_id: 's', cwd: root })).status).toBe(204);
   });
 
+  it('10c. through the watch engine, the Path B delivery line carries the promptId; without one the field is absent', async () => {
+    const home = makeTempDir();
+    const root = createRepo();
+    const first = seedRecord(home, root, { via: 'prompt' });
+    const second = seedRecord(home, root, { via: 'prompt' });
+    const watch: WatchEngine = await startWatch({ home });
+    closers.push(() => watch.close());
+    const token = ensureToken(home);
+
+    expect((await postEvent(watch.port, token, { ...promptEvent(root, 'sess-p'), prompt_id: 'prompt-abc' })).status).toBe(200);
+    // Both records fit in one answer, so both lines carry the id of that prompt.
+    const lines = readDeliveries(projectHandoffDir(home, root));
+    expect(lines.map((l) => [l.handoffId, l.promptId])).toEqual([
+      [first.id, 'prompt-abc'],
+      [second.id, 'prompt-abc'],
+    ]);
+  });
+
+  it('10d. without prompt_id the delivery line has no promptId field', async () => {
+    const home = makeTempDir();
+    const root = createRepo();
+    seedRecord(home, root, { via: 'prompt' });
+    const watch: WatchEngine = await startWatch({ home });
+    closers.push(() => watch.close());
+
+    expect((await postEvent(watch.port, ensureToken(home), promptEvent(root, 'sess-q'))).status).toBe(200);
+    const lines = readDeliveries(projectHandoffDir(home, root));
+    expect(lines).toHaveLength(1);
+    expect('promptId' in (lines[0] as object)).toBe(false);
+  });
+
   it('reads the log from disk each time, so a delivery by another process counts', async () => {
     const home = makeTempDir();
     const root = createRepo();

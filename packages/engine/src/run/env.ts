@@ -1,9 +1,8 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FAKE_ENV_FILES } from '../snapshot/secrets.js';
 import { resolveRecipe } from './recipe.js';
 import type { Recipe } from './recipe.js';
-
-export const FAKE_ENV_FILES = ['.env.example', '.env.sample', '.env.template'] as const;
 
 /** Keys Riron sets itself; a fake from .env.example must not replace them. */
 const PROTECTED_KEYS = new Set([

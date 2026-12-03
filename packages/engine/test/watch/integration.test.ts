@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { projectFolderName, startWatch } from '../../src/index.js';
-import type { SettledOutcome, WatchEngine } from '../../src/index.js';
+import type { SettledOutcome, WatchEngine, WatchOptions } from '../../src/index.js';
 import { expectRepoUntouched } from '../helpers/fingerprint.js';
 import { runForwarder } from '../helpers/forwarder.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
+import { listDirFull } from '../helpers/gitdir.js';
 import { listFiles } from '../helpers/tree.js';
 
 const QUIET_MS = 300;
@@ -14,13 +15,14 @@ afterEach(async () => {
   await Promise.all(engines.splice(0).map((e) => e.close()));
 });
 
-async function startEngine(home: string) {
+async function startEngine(home: string, extra: Partial<WatchOptions> = {}) {
   const outcomes: SettledOutcome[] = [];
   const lines: string[] = [];
   const waiters: Array<() => void> = [];
   const engine = await startWatch({
     home,
     quietMs: QUIET_MS,
+    ...extra,
     log: (line) => lines.push(line),
     onSettledHandled: (o) => {
       outcomes.push(o);
@@ -55,6 +57,7 @@ describe('watch integration (real repo, server, forwarder and fs.watch)', () => 
     writeRepoFile(repo, 'written-before-stop.txt', 'hello from claude');
     writeRepoFile(repo, 'src/new/deep.ts', 'export const x = 1;\n');
     // The fingerprint is taken after the project files are written: Riron itself must change nothing.
+    const gitDirBefore = listDirFull(join(repo, '.git'));
     await expectRepoUntouched(repo, async () => {
       const stopAt = Date.now();
 
@@ -80,8 +83,30 @@ describe('watch integration (real repo, server, forwarder and fs.watch)', () => 
     expect(readFileSync(join(outcome.destDir, 'written-before-stop.txt'), 'utf8')).toBe('hello from claude');
     expect(lines.filter((l) => l.startsWith('settled '))).toHaveLength(1);
     expect(lines.some((l) => l.startsWith('event stop (Stop) session=sess-int'))).toBe(true);
-    // Riron wrote nothing into the project.
+    // Riron wrote nothing into the project (.git/objects and every timestamp included) and left no lease behind.
     expect(listFiles(repo).filter((f) => f.includes('riron'))).toEqual([]);
+    expect(listDirFull(join(repo, '.git'))).toEqual(gitDirBefore);
+    const projectDir = dirname(outcome.destDir);
+    expect(readdirSync(join(projectDir, 'objects.leases'))).toEqual([]);
+    expect(readdirSync(projectDir).filter((n) => n.startsWith('.objects-') || n.startsWith('objects.trash-') || n === 'objects.purge')).toEqual([]);
+  });
+
+  it('a low-disk purge is logged as a warning, after the export', async () => {
+    const repo = createRepo();
+    writeRepoFile(repo, 'a.txt', 'a');
+    commitAll(repo, 'init');
+    const home = makeTempDir('riron-home-');
+    const { nextOutcome, outcomes, lines } = await startEngine(home, { storeGuard: { freeSpaceBytes: async () => 3 * 1024 ** 3 } });
+
+    expect((await runForwarder(home, stopPayload(repo))).code).toBe(0);
+    await nextOutcome(1);
+
+    expect(outcomes[0]?.status).toBe('exported');
+    const warning = "warning: low disk space (3 GB free): Riron's object store for this project was cleared; the next snapshot rebuilds it";
+    expect(lines).toContain(warning);
+    expect(lines.findIndex((l) => l.startsWith('exported snapshot'))).toBeLessThan(lines.indexOf(warning));
+    const projectDir = join(home, 'snapshots', projectFolderName(repo));
+    expect(existsSync(join(projectDir, 'objects'))).toBe(false);
   });
 
   it('file activity after the Stop delays the settle, and the export has the late file', async () => {
@@ -127,8 +152,11 @@ describe('watch integration (real repo, server, forwarder and fs.watch)', () => 
 
     expect(outcomes.map((o) => o.status)).toEqual(['exported', 'skipped']);
     expect(existsSync(stale)).toBe(false);
+    expect(readdirSync(projectDir).filter((n) => n.startsWith('.objects-'))).toEqual([]);
     expect(lines.some((l) => l.includes('already exported'))).toBe(true);
-    expect(readdirSync(projectDir)).toHaveLength(1);
+    // One export folder; the rest is the project's object store and its bookkeeping files.
+    expect(readdirSync(projectDir).filter((n) => !n.startsWith('objects'))).toHaveLength(1);
+    expect(readdirSync(join(projectDir, 'objects.leases'))).toEqual([]);
   });
 
   it('a prompt-submit through the forwarder cancels the pending settle', async () => {

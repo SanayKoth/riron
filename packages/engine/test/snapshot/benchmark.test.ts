@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { expect, it } from 'vitest';
-import { captureSnapshot, exportSnapshot } from '../../src/index.js';
+import { captureSnapshot, disposeSnapshot, exportSnapshot } from '../../src/index.js';
 import { expectRepoUntouched } from '../helpers/fingerprint.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
 
@@ -18,10 +18,11 @@ it('17. benchmark: capture + export of ~2,000 small files (logs only, never fail
 
   const { snapshot, captureMs, exportMs } = await expectRepoUntouched(repo, async () => {
     const t0 = performance.now();
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
     const t1 = performance.now();
     await exportSnapshot(snapshot, dest);
     const t2 = performance.now();
+    await disposeSnapshot(snapshot);
     return { snapshot, captureMs: t1 - t0, exportMs: t2 - t1 };
   });
 

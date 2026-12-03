@@ -28,6 +28,8 @@ const INHERITED_GIT_VARS = [
   'GIT_INDEX_FILE',
   'GIT_COMMON_DIR',
   'GIT_PREFIX',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
 ] as const;
 
 export interface RunGitOptions {
@@ -35,6 +37,14 @@ export interface RunGitOptions {
   cwd: string;
   /** Sets GIT_INDEX_FILE for this call. Leave unset to not touch any index. */
   indexFile?: string;
+  /**
+   * Sets GIT_OBJECT_DIRECTORY for this call: Riron's per-project object store. Git reads and
+   * writes objects here and nowhere else, so it never meets (and never freshens) an object of
+   * the user's repository. GIT_ALTERNATE_OBJECT_DIRECTORIES is never set.
+   */
+  objectDir?: string;
+  /** Written to the command's standard input (for `--stdin` options). */
+  input?: string;
   timeoutMs?: number;
   /** Exit codes that are returned instead of thrown (e.g. 1 for `rev-parse --verify`). */
   okExitCodes?: readonly number[];
@@ -50,6 +60,7 @@ export interface GitResult {
 export function buildGitEnv(
   indexFile?: string,
   base: NodeJS.ProcessEnv = process.env,
+  objects: { objectDir?: string } = {},
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   for (const name of INHERITED_GIT_VARS) delete env[name];
@@ -61,6 +72,7 @@ export function buildGitEnv(
   env.LANG = 'C';
   delete env.LANGUAGE;
   if (indexFile !== undefined) env.GIT_INDEX_FILE = indexFile;
+  if (objects.objectDir !== undefined) env.GIT_OBJECT_DIRECTORY = objects.objectDir;
   return env;
 }
 
@@ -69,12 +81,12 @@ export function runGit(args: readonly string[], options: RunGitOptions): Promise
   const okExitCodes = options.okExitCodes ?? [];
   const fullArgs = [...HARDENING_CONFIG.flatMap((kv) => ['-c', kv]), ...args];
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       fullArgs,
       {
         cwd: options.cwd,
-        env: buildGitEnv(options.indexFile),
+        env: buildGitEnv(options.indexFile, process.env, options),
         timeout: options.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
         maxBuffer: MAX_BUFFER_BYTES,
         encoding: 'utf8',
@@ -94,5 +106,10 @@ export function runGit(args: readonly string[], options: RunGitOptions): Promise
         reject(new GitCommandError(args, exitCode, stderr || error.message, timedOut, error));
       },
     );
+    if (options.input !== undefined) {
+      // A git that exits early closes the pipe; the exit code reports the real failure.
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(options.input);
+    }
   });
 }

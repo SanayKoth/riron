@@ -1,6 +1,9 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { captureSnapshot, exportSnapshot } from '../snapshot/index.js';
+import { join } from 'node:path';
+import { SNAPSHOTS_DIR, resolveHomeDir } from '../home/index.js';
+import { captureSnapshot, disposeSnapshot, exportSnapshot } from '../snapshot/index.js';
+import { projectFolderName } from '../watch/index.js';
 
 const USAGE = 'Usage: pnpm --filter @riron/engine snapshot <repoPath> [--export <destDir>]';
 
@@ -18,12 +21,20 @@ async function main(): Promise<void> {
 
   // pnpm runs scripts from the package folder; INIT_CWD is where the user actually typed it.
   const base = process.env.INIT_CWD ?? process.cwd();
-  const snapshot = await captureSnapshot(resolve(base, repoPath));
+  const snapshotsRoot = join(resolveHomeDir(), SNAPSHOTS_DIR);
+  const snapshot = await captureSnapshot(resolve(base, repoPath), {
+    objectRoot: (repoRoot) => join(snapshotsRoot, projectFolderName(repoRoot)),
+    snapshotsRoot,
+  });
   const output: { snapshot: typeof snapshot; export?: Awaited<ReturnType<typeof exportSnapshot>> } = {
     snapshot,
   };
-  if (values.export !== undefined) {
-    output.export = await exportSnapshot(snapshot, resolve(base, values.export));
+  try {
+    if (values.export !== undefined) {
+      output.export = await exportSnapshot(snapshot, resolve(base, values.export));
+    }
+  } finally {
+    for (const warning of (await disposeSnapshot(snapshot)).warnings) console.error(`warning: ${warning}`);
   }
   console.log(JSON.stringify(output, null, 2));
 }

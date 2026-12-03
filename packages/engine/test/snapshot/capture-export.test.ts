@@ -17,6 +17,7 @@ import {
   GitCommandError,
   NotAGitRepoError,
   captureSnapshot,
+  disposeSnapshot,
   exportSnapshot,
 } from '../../src/index.js';
 import { expectRepoUntouched, fingerprintRepo } from '../helpers/fingerprint.js';
@@ -29,8 +30,9 @@ const isWindows = process.platform === 'win32';
 async function captureAndExport(repo: string) {
   const dest = join(makeTempDir('riron-export-'), 'out');
   return expectRepoUntouched(repo, async () => {
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
     const result = await exportSnapshot(snapshot, dest);
+    await disposeSnapshot(snapshot);
     return { snapshot, result, dest };
   });
 }
@@ -109,12 +111,18 @@ describe('captureSnapshot + exportSnapshot', () => {
     commitAll(repo, 'init');
     writeRepoFile(repo, 'b.txt', 'untracked');
 
-    const first = await expectRepoUntouched(repo, () => captureSnapshot(repo));
-    const second = await expectRepoUntouched(repo, () => captureSnapshot(repo));
+    const objectRoot = makeTempDir('riron-objects-');
+    const capture = async () => {
+      const snapshot = await expectRepoUntouched(repo, () => captureSnapshot(repo, { objectRoot }));
+      await disposeSnapshot(snapshot);
+      return snapshot;
+    };
+    const first = await capture();
+    const second = await capture();
     expect(second.treeId).toBe(first.treeId);
 
     writeRepoFile(repo, 'b.txt', 'untrackee');
-    const third = await expectRepoUntouched(repo, () => captureSnapshot(repo));
+    const third = await capture();
     expect(third.treeId).not.toBe(first.treeId);
   });
 
@@ -178,11 +186,17 @@ describe('captureSnapshot + exportSnapshot', () => {
     commitAll(repo, 'other');
     git(repo, ['checkout', '-q', 'main']);
 
-    const onMain = await expectRepoUntouched(repo, () => captureSnapshot(repo));
+    const objectRoot = makeTempDir('riron-objects-');
+    const capture = async () => {
+      const snapshot = await expectRepoUntouched(repo, () => captureSnapshot(repo, { objectRoot }));
+      await disposeSnapshot(snapshot);
+      return snapshot;
+    };
+    const onMain = await capture();
     git(repo, ['checkout', '-q', 'other']);
-    const onOther = await expectRepoUntouched(repo, () => captureSnapshot(repo));
+    const onOther = await capture();
     git(repo, ['checkout', '-q', 'main']);
-    const backOnMain = await expectRepoUntouched(repo, () => captureSnapshot(repo));
+    const backOnMain = await capture();
 
     expect(onOther.treeId).not.toBe(onMain.treeId);
     expect(backOnMain.treeId).toBe(onMain.treeId);
@@ -273,13 +287,14 @@ describe('captureSnapshot + exportSnapshot', () => {
   it('14. refuses a non-empty destination (and leaves it untouched)', async () => {
     const repo = createRepo();
     writeRepoFile(repo, 'a.txt', 'a');
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
     const dest = makeTempDir('riron-export-');
     writeFileSync(join(dest, 'precious.txt'), 'do not touch');
 
     await expectRepoUntouched(repo, async () => {
       await expect(exportSnapshot(snapshot, dest)).rejects.toBeInstanceOf(ExportDestinationError);
     });
+    await disposeSnapshot(snapshot);
 
     expect(readdirSync(dest)).toEqual(['precious.txt']);
     expect(read(dest, 'precious.txt')).toBe('do not touch');
@@ -301,7 +316,7 @@ describe('additional safety checks (beyond the 17 required)', () => {
   it('refuses to export into the repository being snapshotted', async () => {
     const repo = createRepo();
     writeRepoFile(repo, 'a.txt', 'a');
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
 
     await expectRepoUntouched(repo, async () => {
       await expect(exportSnapshot(snapshot, join(repo, '.riron', 'out'))).rejects.toBeInstanceOf(
@@ -311,6 +326,7 @@ describe('additional safety checks (beyond the 17 required)', () => {
         ExportDestinationError,
       );
     });
+    await disposeSnapshot(snapshot);
     expect(listFiles(repo).some((f) => f.startsWith('.riron'))).toBe(false);
   });
 
@@ -335,8 +351,9 @@ describe('additional safety checks (beyond the 17 required)', () => {
     const dest = makeTempDir('riron-export-');
 
     await captureAndExport(repo); // sanity
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
     await exportSnapshot(snapshot, dest);
+    await disposeSnapshot(snapshot);
 
     expect(listFiles(dest)).toEqual(['a.txt']);
   });
@@ -344,10 +361,11 @@ describe('additional safety checks (beyond the 17 required)', () => {
   it('refuses a snapshot that contains a file named like the incomplete-export marker', async () => {
     const repo = createRepo();
     writeRepoFile(repo, '.riron-incomplete', 'user file');
-    const snapshot = await captureSnapshot(repo);
+    const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
     const dest = join(makeTempDir('riron-export-'), 'out');
 
     await expect(exportSnapshot(snapshot, dest)).rejects.toBeInstanceOf(ExportDestinationError);
+    await disposeSnapshot(snapshot);
   });
 
   it('removes its temp index after success and after a git failure; repo untouched', async () => {
@@ -355,8 +373,11 @@ describe('additional safety checks (beyond the 17 required)', () => {
     writeRepoFile(repo, 'ok.txt', 'ok');
     const tempRoot = makeTempDir('riron-temproot-');
 
-    await expectRepoUntouched(repo, () => captureSnapshot(repo, { tempRoot }));
-    expect(readdirSync(tempRoot)).toEqual([]);
+    // The object store also lives under tempRoot by default (and stays there for the next capture);
+    // only the temp index folders must be gone.
+    const leftovers = () => readdirSync(tempRoot).filter((name) => name.startsWith('riron-index-'));
+    await expectRepoUntouched(repo, async () => disposeSnapshot(await captureSnapshot(repo, { tempRoot })));
+    expect(leftovers()).toEqual([]);
 
     const canMakeUnreadable = !isWindows && process.getuid?.() !== 0;
     if (canMakeUnreadable) {
@@ -365,11 +386,13 @@ describe('additional safety checks (beyond the 17 required)', () => {
       await expectRepoUntouched(repo, async () => {
         await expect(captureSnapshot(repo, { tempRoot })).rejects.toBeInstanceOf(GitCommandError);
       });
-      expect(readdirSync(tempRoot)).toEqual([]);
+      expect(leftovers()).toEqual([]);
+      // The failed capture released its lease.
+      expect(readdirSync(join(tempRoot, 'objects.leases'))).toEqual([]);
     }
   });
 
-  it('never creates commits, refs, stashes or worktrees (object store only grows)', async () => {
+  it('never creates commits, refs, stashes or worktrees (the object store of the repository does not change)', async () => {
     const repo = createRepo();
     writeRepoFile(repo, 'a.txt', 'a');
     commitAll(repo, 'init');

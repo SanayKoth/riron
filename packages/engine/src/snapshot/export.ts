@@ -2,6 +2,7 @@ import { mkdir, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ExportDestinationError } from '../errors.js';
 import { runGit } from '../git/run.js';
+import { SecretInSnapshotError, isSecretPath } from './secrets.js';
 import { withTempIndex } from './temp-index.js';
 import { INCOMPLETE_MARKER } from './types.js';
 import type { ExportResult, Snapshot, SnapshotOptions } from './types.js';
@@ -64,8 +65,16 @@ export async function exportSnapshot(
 ): Promise<ExportResult> {
   const { timeoutMs, tempRoot } = options;
   const dest = resolve(destDir);
-  const git = (args: string[], indexFile?: string) =>
-    runGit(args, { cwd: snapshot.repoRoot, timeoutMs, indexFile });
+  const git = (args: string[], indexFile?: string, input?: string) =>
+    runGit(args, {
+      cwd: snapshot.repoRoot,
+      timeoutMs,
+      indexFile,
+      input,
+      // The tree lives in Riron's per-project store. A reference export has none: it reads the
+      // repository's own objects (reads never write or freshen).
+      objectDir: snapshot.objectDir,
+    });
 
   await assertUsableDestination(dest, snapshot.repoRoot);
 
@@ -78,11 +87,19 @@ export async function exportSnapshot(
   await mkdir(dest, { recursive: true });
   await writeFile(join(dest, INCOMPLETE_MARKER), `${new Date().toISOString()}\n`, { flag: 'wx' });
 
-  await withTempIndex(tempRoot, async (indexFile) => {
+  const secretPathsRemoved = await withTempIndex(tempRoot, async (indexFile) => {
     await git(['read-tree', snapshot.treeId], indexFile);
+    // A committed .env is in the tree (the reference). Take it out of the index before checkout.
+    const secrets = (await git(['ls-files', '-z'], indexFile)).stdout.split('\0').filter((p) => p !== '' && isSecretPath(p));
+    if (secrets.length > 0) {
+      await git(['update-index', '--force-remove', '-z', '--stdin'], indexFile, `${secrets.join('\0')}\0`);
+      const left = (await git(['ls-files', '-z'], indexFile)).stdout.split('\0').filter((p) => p !== '' && isSecretPath(p));
+      if (left.length > 0) throw new SecretInSnapshotError(left);
+    }
     await git(['checkout-index', '-a', `--prefix=${dest}${sep}`], indexFile);
+    return secrets.sort();
   });
 
   await rm(join(dest, INCOMPLETE_MARKER));
-  return { destDir: dest, treeId: snapshot.treeId, fileCount: snapshot.fileCount };
+  return { destDir: dest, treeId: snapshot.treeId, fileCount: snapshot.fileCount - secretPathsRemoved.length, secretPathsRemoved };
 }

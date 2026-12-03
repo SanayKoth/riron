@@ -6,7 +6,8 @@ import type { DifferentialResult } from '../probe/differential.js';
 import type { Probe } from '../probe/format.js';
 import { resolveReference } from '../reference/index.js';
 import type { Recipe } from '../run/recipe.js';
-import { captureSnapshot, cleanupIncompleteExports, exportSnapshot } from '../snapshot/index.js';
+import { captureSnapshot, cleanupIncompleteExports, disposeSnapshot, exportSnapshot } from '../snapshot/index.js';
+import type { StoreGuardOptions } from '../snapshot/index.js';
 import { projectFolderName } from '../watch/index.js';
 
 export interface DiffProjectOptions {
@@ -18,6 +19,8 @@ export interface DiffProjectOptions {
   probes?: Probe[];
   concurrency?: number;
   signal?: AbortSignal;
+  /** Overrides for the object store's disk guards (tests inject free space and sizes). */
+  storeGuard?: StoreGuardOptions;
 }
 
 /**
@@ -27,14 +30,24 @@ export interface DiffProjectOptions {
 export async function diffProject(options: DiffProjectOptions): Promise<DifferentialResult> {
   const startedAt = performance.now();
   const projectRoot = resolve(options.projectRoot);
-  const snapshot = await captureSnapshot(projectRoot);
-  if (realpathSync(snapshot.repoRoot) !== realpathSync(projectRoot)) {
-    throw new Error(`${projectRoot} is inside the repository ${snapshot.repoRoot}; pass the repository root.`);
+  const snapshotsRoot = join(options.home, SNAPSHOTS_DIR);
+  const snapshot = await captureSnapshot(projectRoot, {
+    objectRoot: (repoRoot) => join(snapshotsRoot, projectFolderName(repoRoot)),
+    snapshotsRoot,
+  });
+  let newExportDir: string;
+  let storeWarnings: string[] = [];
+  try {
+    if (realpathSync(snapshot.repoRoot) !== realpathSync(projectRoot)) {
+      throw new Error(`${projectRoot} is inside the repository ${snapshot.repoRoot}; pass the repository root.`);
+    }
+    const projectDir = join(snapshotsRoot, projectFolderName(snapshot.repoRoot));
+    await cleanupIncompleteExports(projectDir);
+    newExportDir = join(projectDir, snapshot.treeId);
+    if (!existsSync(newExportDir)) await exportSnapshot(snapshot, newExportDir);
+  } finally {
+    storeWarnings = (await disposeSnapshot(snapshot, options.storeGuard)).warnings;
   }
-  const projectDir = join(options.home, SNAPSHOTS_DIR, projectFolderName(snapshot.repoRoot));
-  await cleanupIncompleteExports(projectDir);
-  const newExportDir = join(projectDir, snapshot.treeId);
-  if (!existsSync(newExportDir)) await exportSnapshot(snapshot, newExportDir);
 
   const reference = await resolveReference({
     projectRoot: snapshot.repoRoot,
@@ -51,7 +64,7 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
     referenceTreeId: reference.treeId,
     newTreeId: snapshot.treeId,
     startedAt,
-    warnings: snapshot.warnings,
+    warnings: [...snapshot.warnings, ...storeWarnings],
     ...(options.probes === undefined ? {} : { probes: options.probes }),
     ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),

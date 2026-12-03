@@ -6,6 +6,8 @@ export interface HookEvent {
   /** The original `hook_event_name`, e.g. "StopFailure". */
   hookEventName: string;
   sessionId?: string;
+  /** The `prompt_id` common input field, when Claude Code sends one. */
+  promptId?: string;
   cwd?: string;
   transcriptPath?: string;
   stopHookActive?: boolean;
@@ -39,6 +41,7 @@ export function normalizeHookEvent(payload: unknown): HookEvent | null {
 
   const event: HookEvent = { kind: kindOf(name), hookEventName: name };
   if (typeof raw.session_id === 'string') event.sessionId = raw.session_id;
+  if (typeof raw.prompt_id === 'string' && raw.prompt_id !== '') event.promptId = raw.prompt_id;
   if (typeof raw.cwd === 'string') event.cwd = raw.cwd;
   if (typeof raw.transcript_path === 'string') event.transcriptPath = raw.transcript_path;
   if (typeof raw.stop_hook_active === 'boolean') event.stopHookActive = raw.stop_hook_active;

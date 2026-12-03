@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-11-30. Read this first when picking up the project.
+Last updated: 2026-12-02. Read this first when picking up the project. Keep this date current on every edit.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -33,8 +33,10 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 4b | Task 4 follow-ups: token rule, first error line in evidence, discovery skips test files (`docs/tasks/task-04b.md`) | Accepted; Verified; committed (approved 2026-11-30) | Ctrl-C manual check passed with no code change; `--concurrency` above 1 stays untested |
 | 5 | Evaluation corpus v0 (`docs/tasks/task-05.md`) | Accepted; Verified; committed `9283e64`, pushed (approved 2026-11-30) | Two planted-bug apps (Express 4, Fastify 5), 10 bugs + 10 clean changes + a baseline each, runner and scorer |
 | 5b | Discovery resolves mounted routers; eval dirty-check scope (`docs/tasks/task-05b.md`) | Accepted; Verified; committed `1177833`, pushed (approved 2026-12-01) | Backlog item promoted; success = both refactor cases show the base app's probes, all `same`, the rest of the corpus unchanged |
-| 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | Accepted with limitations; Verified; committed and pushed (approved 2026-12-01) | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
-| 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Next: approved 2026-12-01, high priority; spec drafted, awaiting review | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example` and `.env.sample`) never in a snapshot or run copy |
+| 6 | Delegation spike (re-scoped 2026-11-27; `docs/tasks/task-06.md`) | Accepted with limitations; Verified; committed `bca8219`, pushed (approved 2026-12-01) | Two compliant hand-offs: (a) a local MCP tool Riron provides that the user's Claude Code calls to fetch accepted findings; (b) an accepted finding added as context on the user's next prompt via the UserPromptSubmit hook. Never `claude --resume` or `claude -p` from Riron. Verify both against current Claude Code docs first |
+| 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Accepted; Verified 2026-12-02; committed together with 6b/6c (approved 2026-12-02) | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example`, `.env.sample` and `.env.template`) never in a snapshot or run copy |
+| 6c | Persistent per-project object store, no alternates; `.git` byte-identical including timestamps; test hygiene (`docs/tasks/task-06c.md`) | Accepted; Verified 2026-12-02; committed together with 6b/6c (approved 2026-12-02) | Capture never consults the repository's objects; whole git common dir identical in content and mtimes; store capped and safe under concurrent captures |
+| 6d | Retention for snapshot and reference exports, and eval results (`docs/tasks/task-06d.md`; before Task 7) | Next: approved 2026-12-02 (N = 10, 1 GB per project, separate budgets); spec drafted, awaiting review | Today nothing removes complete exports in `<home>/snapshots/<project>/<treeId>/` (only incomplete ones), and `<home>/evals/` has no retention either. Keep the newest N per project, never one in use, under the same disk floor |
 | 7 | Fast checks and reference cache | Planned | |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
@@ -43,7 +45,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 
 ## Eval baseline
 
-**Planned (2026-12-01, from Sanay; moved to after Task 6b the same day, because 6b changes snapshot capture; one rerun, not two):** after Task 6b is committed, rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
+**Planned (2026-12-01, from Sanay; moved to after Task 6b the same day, because 6b changes snapshot capture; one rerun, not two):** after Tasks 6b and 6c are committed (together), rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
 
 **Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline. Any change in a case's outcome or findings is explained in that task's review, before it's accepted.
 
@@ -78,9 +80,19 @@ Read with care: the corpus is self-written and small (0 false positives in 22 cl
 
 | Priority | Item | Success measure |
 |---|---|---|
-| High (now Task 5b) | **Discovery resolves mounted routers.** Express: `app.use('/prefix', router)` where the router is defined in the same file or a required file (`require('./routes/x')` with `module.exports = router`). Fastify: `register(plugin, { prefix })`. Today these routes are found without the prefix (with a warning) | `todo-api/clean-router-refactor` and `notes-app/clean-plugin-refactor` show the same probes as their base apps, all `same`; every other corpus case unchanged from the eval baseline |
+| Done (Task 5b, `1177833`) | **Discovery resolves mounted routers.** Express: `app.use('/prefix', router)` where the router is defined in the same file or a required file (`require('./routes/x')` with `module.exports = router`). Fastify: `register(plugin, { prefix })`. Today these routes are found without the prefix (with a warning) | `todo-api/clean-router-refactor` and `notes-app/clean-plugin-refactor` show the same probes as their base apps, all `same`; every other corpus case unchanged from the eval baseline |
 | Medium | **Router patterns 5b leaves unresolved**, in this order: (1) named or destructured router imports (`const { router } = require(...)`, `import { r } from`, `require('./x').router`, `module.exports = { router }`); (2) factory-built routers (`const r = makeRouter()`, `app.use('/x', build())`); then the rest from the Task 5b review (`app.route('/x').get()`, nested Fastify `register` without a prefix, dynamic `import()`, same-file Fastify plugins, `fastify-plugin`, Fastify `app.route({ url })`, tsconfig path aliases, folder `main`). Revisit after tester feedback (Task 11) | Each pattern resolves in a discovery test, and the corpus matches the eval baseline |
-| Low (in Task 5b) | Eval runner's "+uncommitted-changes" check runs `git status -- .` from `src/eval/`, so it only sees edits inside that folder. It should check the whole engine package | A dirty file elsewhere in `packages/engine` marks the results |
+| Decide before Task 11 | **Other secret file patterns** kept out of snapshots: `*.pem`, `*.key`, `id_rsa*`, `credentials.json`, `.npmrc` with tokens. Trade-off: excluding a file the app needs (for example a local HTTPS key) can stop it starting, which turns a working check into could-not-verify | A decided list in `src/snapshot/secrets.ts`, each pattern tested, and a clear warning when a needed file is left out |
+| Done (Task 5b, `1177833`) | Eval runner's "+uncommitted-changes" check runs `git status -- .` from `src/eval/`, so it only sees edits inside that folder. It should check the whole engine package | A dirty file elsewhere in `packages/engine` marks the results |
+
+## Known limitations (carried forward)
+
+| Since | Limitation | Plan |
+|---|---|---|
+| Task 3 | An absolute symlink inside `node_modules` (for example from `npm link`) still points into the user's real files from the run copy | OS sandbox layer |
+| Task 6b note (2026-12-01) | A symlink in the project with an absolute target (for example to a secrets file elsewhere) is copied as-is into exports and run copies, so the app could follow it. Same class as the `node_modules` symlink | OS sandbox layer |
+| Task 6 | Path B "delivered" may not mean seen; it can land on automated turns; one engine only | Rin panel shows "sent to Claude" with the time (Milestone 2) |
+| Task 6 | Interactive permission prompts for the MCP tools not checked (all checks used `-p` with `--allowedTools`) | Check in Milestone 2 task 8 |
 
 ## Milestone 2 tasks (VS Code extension), planned
 
@@ -340,7 +352,51 @@ Classification: **accepted with limitations.**
 
 ## Snapshot objects (found 2026-12-01, pre-existing since Task 1)
 
-Snapshot capture (`src/snapshot/capture.ts`) runs `git add -A` and `write-tree` with a temporary index but the repository's own object database, so each snapshot writes unreferenced loose objects into the user's `.git/objects` (blobs of changed and untracked files, and trees). Branches, index, refs and worktrees are untouched, and `git gc` prunes such objects eventually, but it is still a write inside the user's repository, and the snapshot also captured an untracked `.claude/settings.local.json`. Task 1's manual check didn't look at objects. Approved as Task 6b (2026-12-01). Proposed fix: run the snapshot's git commands with `GIT_OBJECT_DIRECTORY` set to a Riron-owned object folder and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set to the repository's objects (read existing, write new to Riron), then a test that the repository's object folder is byte-identical after capture and export. **Decision for Sanay.**
+Snapshot capture (`src/snapshot/capture.ts`) runs `git add -A` and `write-tree` with a temporary index but the repository's own object database, so each snapshot writes unreferenced loose objects into the user's `.git/objects` (blobs of changed and untracked files, and trees). Branches, index, refs and worktrees are untouched, and `git gc` prunes such objects eventually, but it is still a write inside the user's repository, and the snapshot also captured an untracked `.claude/settings.local.json`. Task 1's manual check didn't look at objects. Approved as Task 6b (2026-12-01). Proposed fix: run the snapshot's git commands with `GIT_OBJECT_DIRECTORY` set to a Riron-owned object folder and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set to the repository's objects (read existing, write new to Riron), then a test that the repository's object folder is byte-identical after capture and export. Done in Task 6b; timestamps are handled by Task 6c.
+
+## Task 6b review (2026-12-02)
+
+Subagent (Sonnet) reported 467 tests (341 main + 126 timing) and one changed existing test (`capture-export` "removes its temp index": now disposes the capture before asserting the folder is empty; not weakened). My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | 14 source files (`git/run.ts`, `snapshot/{capture,export,cleanup,types,index}.ts`, new `snapshot/{object-store,secrets}.ts`, `run/env.ts`, `server/events.ts`, `watch/index.ts`, `diff/index.ts`, `cli/{snapshot,run}.ts`) and tests. Lockfile unchanged |
+| 2 | Code review | `secrets.ts` is the one list (`FAKE_ENV_FILES` moved there, imported by `env.ts`); `isSecretPath` checks every segment, case-insensitive; pathspecs cover files and folders named `.env` or `.env.*`. `object-store.ts`: alternates from `--git-common-dir` plus `info/alternates`; per-capture `.objects-*` (0700); `disposeSnapshot` only removes `.objects-*`; stale cleanup after 1 hour. All four engine callers (`diff`, `run`, `snapshot`, `watch`) dispose in `finally`; eval goes through `diffProject` |
+| 3 | Hard-rule greps | Pass: no exec, spawn or shell; git only through `runGit` (new `input` option for `update-index --stdin`) |
+| 4 | Typecheck and tests, twice | Pass: 2/2 clean; 467/467 both times (100 s, 98 s) |
+| 5 | Eval | Subagent run `20261202T010036Z-9a21163e`: all 42 outcomes and findings identical (only a random port in one `reason` differs) |
+| 6 | Secrets end to end (throwaway copy of the playground, `.env` un-ignored, plus `config/.env.production`) | Pass: `diff` warns "secret files not snapshotted: .env, config/.env.production"; under that run's Riron home, 0 secret files, 0 files containing the real Stripe key or `REALSECRET2`; `.env.example` exported; the app's `/env` showed `STRIPE_KEY=riron-fake-…` in both runs; no `.objects-*` left |
+| 7 | Leftover secrets in `~/.riron` from before the fix | None found (0 outside cached `node_modules`, 0 inside). Earlier playgrounds had `.env` gitignored |
+| 8 | Playground `.git` (whole common dir; `diff` twice with an uncommitted change and an untracked file; no `git status` between listings) | **Content: 0 changes** (no new objects; before 6b, the Task 6 check found 5). **Timestamps: 6 of 47 files touched** (existing loose objects). No `.objects-*` left |
+| 9 | Timestamp behaviour reproduced in throwaway repos | Loose repo: 29 existing objects had their mtime updated by one capture. Packed repo: the `.pack` file's mtime updated. Git "freshens" any object it finds already present so `gc` won't prune it; it does this through alternates too, and has no setting to turn it off. Without alternates: 0 files in `.git` changed |
+| 10 | Cost of removing the alternates (5,000 files, 20 MB, packed repo; `add -A` plus `write-tree`, 3 runs each) | With alternates: 192 ms, Riron object dir 16 KB. Without: 2.4 s, Riron object dir 20 MB (temporary; deleted after export) |
+
+Follow-up (small): older tests that never dispose their captures leave about 13 `.objects-*` folders in the OS temp folder per suite run (26 after two runs, which I removed). Make those tests dispose.
+
+Classification: **accepted, pending the timestamp decision.** If option B is chosen, a small revision (6c) removes the alternates for capture, and the manual `.git` check is repeated with timestamps.
+
+## Task 6c review (2026-12-02)
+
+Subagent (Sonnet) reported 506 tests (376 main + 130 timing). My own checks:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | New `src/snapshot/{store,store-guard}.ts`, rewritten `object-store.ts`, `test/global-setup.ts` (Vitest teardown that fails the run on any store, lease or trash leftover in the OS temp folder), `test/snapshot/{store,flow}.test.ts`; capture, export, cleanup, types, reference, diff, watch, CLIs and `runGit` adjusted. Alternates removed everywhere (only the env scrub of both variables remains). Lockfile unchanged; `package.json` changes are test lists only |
+| 2 | Code review | Lease protocol as specified: a capture writes its lease, then checks the purge marker; a purge writes the marker (O_EXCL), then counts live leases (dead pid or older than 1 hour are removed); rename to `objects.trash-*`, then delete. Stale markers (older than 10 minutes) cleared. Guards in one module with named constants (50 MB, 3× tree, 7 days, 2 GB, 5 GB). `disposeSnapshot` releases the lease first and never throws from housekeeping |
+| 3 | Hard-rule greps | Pass: no exec, spawn or shell in snapshot code; no `GIT_ALTERNATE_OBJECT_DIRECTORIES` set anywhere |
+| 4 | Typecheck and tests, twice | Pass: 2/2 clean; 506/506 both times (108 s, 105 s); no leftovers in the OS temp folder |
+| 5 | Eval | Subagent run `20261203T024523Z-f2c1c766`: 42 outcomes, findings, probe sets and verdicts identical to `20261202T010036Z-9a21163e` |
+| 6 | `~/riron-playground-express`, full listing of the git common dir (path, type, mode, size, sha256, mtime in ns, every file and folder), `diff` twice with an uncommitted change and an untracked file, no git command of mine between listings | Pass: 0 of 81 entries changed. Store `objects/` 44 KB, no leftover leases |
+| 7 | Packed throwaway copy (`git gc`, one `.pack`), same check | Pass: 0 of 40 entries changed (6b touched the `.pack` mtime here) |
+| 8 | `~/riron-playground`, real Claude Code turn (2.1.332) under `watch` | Pass: prompt-submit, stop, settle, capture (tree already exported, so the export was skipped); 0 of 82 entries changed; no leases left; engine stopped cleanly |
+
+Measurements (subagent; 3 runs, median/max): 5,000-file packed repo (20.5 MB of blobs): capture only 2.73 s first (empty store), 0.56 s second (no change), 0.56 s third (one changed file); capture plus export 3.41 s, 1.29 s, 1.19 s; store 15.8 MB (19.7 MB on disk) after the first and the third. This repo (261 files): 0.25 s, 0.09 s, 0.09 s capture; store 0.5 MB; its git common dir byte-identical, mtimes included. `disposeSnapshot` with guards: about 40 ms (5,000 files), about 10 ms (this repo).
+
+Accepted deviations: the lease is taken right after `rev-parse --show-toplevel` (a read; `objectRoot` depends on the repo root); `ls-files` for the secret warning runs as a plain read of the repository; extra low-disk wording when another purge is running; `disposeSnapshot` returns `{ warnings, purged }`. Several existing tests changed only where they asserted 6b's per-capture folder or lacked a temp root (listed in the subagent report; none weakened).
+
+Notes: the low-disk floor uses real `statfs` in tests that don't inject it, so tests that run `diff`, `watch` or CLI children would see a purge warning below 5 GB free (7.9 GB free now). The purge-versus-capture ordering rests on the protocol argument plus one stress test (3 parallel captures against a purge loop), not a proof. `disposeSnapshot` walks every project's store when the global budget is checked; fine at today's sizes, worth watching.
+
+Classification: **accepted.**
 
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 
@@ -399,7 +455,11 @@ Product decisions, 2026-11-27 (from Sanay; plan re-exported with them):
 - **Task 5 decisions (2026-11-30, from Sanay):** corpus apps may use Express 4 and Fastify 5, pinned in their own lockfiles (no Riron dependency change); eval code lives in `packages/engine/src/eval/`; v0 reports suspected precision and suspected false positives per 100 inspections, with the confirmed KPIs printed as `n/a` until the gate (Task 10). Spec amendments: hang and crash cases accept side-effect findings (`alsoValid: "any"`), `"kind": "any"` for wrong-result, input-handling and data-integrity bugs, needs-custom-probe bugs name the revealing request, and the summary prints completed clean runs next to the false-positive rate.
 - **Task 5b and 6 decisions (2026-12-01, from Sanay):** Task 5b (mounted routers) goes before Task 6. Task 6 uses a hand-rolled MCP server for the spike; its report says how much protocol work that took, and the official SDK is revisited in Milestone 2. The forwarder may print `hookSpecificOutput.additionalContext` for UserPromptSubmit only (added to CLAUDE.md). Hand-off text makes no promise of re-running (fix verification isn't built). Both paths append to one `deliveries.jsonl`; nothing rewrites a record to add a delivery. Riron's hooks may be added to `~/riron-playground-express` for the Task 6 manual checks (back up `settings.local.json` first). After them, `claude mcp remove riron` there unless Sanay says to keep it.
 - **Milestone 2 hand-off direction (2026-12-01, from Sanay):** Path B (next-prompt context) is the primary hand-off; Path A (MCP) stays as the pull option. Because Path B is invisible in Claude Code's transcript, the Rin panel must show "sent to Claude" with the time for each delivered finding. Revisit the official MCP SDK in Milestone 2, given the 2026-07-28 spec revision (no `initialize`; Riron's hand-rolled server implements 2025-11-25).
-- **Task 6b approved (2026-12-01, from Sanay), next and high priority:** snapshot objects go to a Riron-owned object folder with the repository's objects as a read-only alternate; secret files (`.env`, `.env.*` except `.env.example` and `.env.sample`) never enter a snapshot even when not gitignored; record `promptId` from the hook's `prompt_id`. From now on every manual project-untouched check includes `.git/objects/`.
+- **Task 6b approved (2026-12-01, from Sanay), next and high priority:** snapshot objects go to a Riron-owned object folder with the repository's objects as a read-only alternate; secret files (`.env`, `.env.*` except `.env.example`, `.env.sample` and `.env.template`) never enter a snapshot even when not gitignored; record `promptId` from the hook's `prompt_id`. From now on every manual project-untouched check includes `.git/objects/`.
+- **Task 6b decisions (2026-12-01, from Sanay):** spec approved and delegated. `.env.template` stays allowed alongside `.env.example` and `.env.sample`, as one list in `src/snapshot/secrets.ts`, shared with the run harness's fake values.
+- **Object timestamps: option B (2026-12-02, from Sanay), as Task 6c.** Capture uses no alternates; `GIT_OBJECT_DIRECTORY` is a persistent Riron-owned store per project (`<home>/snapshots/<projectFolder>/objects`), reused across captures. Reason against accepting timestamp updates: backup and sync tools (Time Machine, iCloud) re-copy touched files, often the repository's large pack file, after every agent turn. "Never modify" holds for timestamps too; CLAUDE.md now says so explicitly. Reference exports stay read-only against the repository. Commit 6b and 6c together after 6c is verified, then make the single eval baseline.
+- **Task 6c approved (2026-12-02, from Sanay)**, including the lease protocol, plus disk guards: a global budget across all project stores (default 2 GB; least-recently-used stores purged first, other projects before this one, never one with a live lease) and a low-disk floor (free space on the Riron home under 5 GB purges this project's store after export, with a warning). Task 6d (export retention) goes before Task 7.
+- **Task 6d approved (2026-12-02, from Sanay):** keep the newest 10 exports per project or stay under 1 GB of exports per project, whichever keeps fewer, always keeping in-use exports, the newest snapshot export and the current reference export. The 1 GB is a named constant, overridable in tests. Budgets stay separate (option A): the 2 GB global budget covers object stores only. Tasks 6b and 6c committed together (approved 2026-12-02).
 - **Milestone 1 testers are macOS-only** (2026-11-29). The engine's macOS-only parts (platform audit below) are fixed in Milestone 2 task 10.
 
 Earlier decisions:

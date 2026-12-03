@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { SNAPSHOTS_DIR, ensureHome, resolveHomeDir } from '../home/index.js';
 import { startApp, reapStaleRuns, suggestNodeRecipe, validateRecipe } from '../run/index.js';
 import type { AppHandle, Recipe } from '../run/index.js';
-import { captureSnapshot, cleanupIncompleteExports, exportSnapshot } from '../snapshot/index.js';
+import { captureSnapshot, cleanupIncompleteExports, disposeSnapshot, exportSnapshot } from '../snapshot/index.js';
 import { projectFolderName } from '../watch/index.js';
 
 const USAGE = 'Usage (from packages/engine): pnpm run run <projectRoot> [--recipe <file.json>] [--export <dir>] [--once]';
@@ -73,20 +73,27 @@ async function main(): Promise<number> {
   if (values.export !== undefined) {
     exportDir = resolve(base, values.export);
   } else {
-    const snapshot = await captureSnapshot(projectRoot);
-    if (realpathSync(snapshot.repoRoot) !== realpathSync(projectRoot)) {
-      console.error(`${projectRoot} is inside the repository ${snapshot.repoRoot}; pass the repository root.`);
-      return 1;
-    }
-    for (const warning of snapshot.warnings) console.log(`warning: ${warning}`);
-    const projectDir = join(home, SNAPSHOTS_DIR, projectFolderName(snapshot.repoRoot));
-    await cleanupIncompleteExports(projectDir);
-    exportDir = join(projectDir, snapshot.treeId);
-    if (existsSync(exportDir)) {
-      console.log(`snapshot ${snapshot.treeId} already exported: ${exportDir}`);
-    } else {
-      await exportSnapshot(snapshot, exportDir);
-      console.log(`exported snapshot ${snapshot.treeId} to ${exportDir}`);
+    const snapshot = await captureSnapshot(projectRoot, {
+      objectRoot: (repoRoot) => join(home, SNAPSHOTS_DIR, projectFolderName(repoRoot)),
+      snapshotsRoot: join(home, SNAPSHOTS_DIR),
+    });
+    try {
+      if (realpathSync(snapshot.repoRoot) !== realpathSync(projectRoot)) {
+        console.error(`${projectRoot} is inside the repository ${snapshot.repoRoot}; pass the repository root.`);
+        return 1;
+      }
+      for (const warning of snapshot.warnings) console.log(`warning: ${warning}`);
+      const projectDir = join(home, SNAPSHOTS_DIR, projectFolderName(snapshot.repoRoot));
+      await cleanupIncompleteExports(projectDir);
+      exportDir = join(projectDir, snapshot.treeId);
+      if (existsSync(exportDir)) {
+        console.log(`snapshot ${snapshot.treeId} already exported: ${exportDir}`);
+      } else {
+        await exportSnapshot(snapshot, exportDir);
+        console.log(`exported snapshot ${snapshot.treeId} to ${exportDir}`);
+      }
+    } finally {
+      for (const warning of (await disposeSnapshot(snapshot)).warnings) console.log(`warning: ${warning}`);
     }
   }
 

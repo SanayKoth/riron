@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { captureSnapshot, exportSnapshot, startApp } from '../../src/index.js';
+import { captureSnapshot, disposeSnapshot, exportSnapshot, startApp } from '../../src/index.js';
 import { expectRepoUntouched } from '../helpers/fingerprint.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
 import { HTTP_SERVER_JS, FAKE_MODULE_FILES, SECRET_BASE_ENV, pidAlive, portIsFree, track } from '../helpers/run.js';
@@ -18,7 +18,7 @@ describe('snapshot -> export -> run, on a real git repo', () => {
     writeRepoFile(repo, 'server.js', HTTP_SERVER_JS.replace('hello from fixture', 'hello from working tree'));
     writeRepoFile(repo, '.env', 'API_KEY=real-secret-value\n');
     for (const [rel, content] of Object.entries(FAKE_MODULE_FILES)) writeRepoFile(repo, rel, content);
-    // .git is excluded: capturing a snapshot legitimately adds objects; expectRepoUntouched covers git state.
+    // .git is excluded here: expectRepoUntouched covers git state, and the object tests list .git byte for byte.
     const workTreeFiles = () => listFiles(repo).filter((file) => !file.startsWith('.git/'));
     const repoFilesBefore = workTreeFiles();
 
@@ -26,8 +26,9 @@ describe('snapshot -> export -> run, on a real git repo', () => {
     const exportDir = join(makeTempDir('riron-export-'), 'out');
 
     const handle = await expectRepoUntouched(repo, async () => {
-      const snapshot = await captureSnapshot(repo);
+      const snapshot = await captureSnapshot(repo, { objectRoot: makeTempDir('riron-objects-') });
       await exportSnapshot(snapshot, exportDir);
+      await disposeSnapshot(snapshot);
       const started = track(
         await startApp({
           home,
