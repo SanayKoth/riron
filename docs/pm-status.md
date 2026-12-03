@@ -45,23 +45,23 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 
 ## Eval baseline
 
-**Planned (2026-12-01, from Sanay; moved to after Task 6b the same day, because 6b changes snapshot capture; one rerun, not two):** after Tasks 6b and 6c are committed (together), rerun the corpus on that clean commit and make it the single baseline, replacing the Task 5 baseline below and the Task 5b refactor reference (`~/.riron/evals/20261201T231959Z-73631cca`). The old numbers move to a short history table.
+**Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline per case: outcome, findings, and each probe's verdict. Any difference is explained in that task's review before it is accepted. When an accepted change moves the numbers on purpose, a clean run on its commit becomes the new baseline and the old one moves to the history table.
 
-**Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline. Any change in a case's outcome or findings is explained in that task's review, before it's accepted.
+**Current baseline (single, set 2026-12-02 after Tasks 6b and 6c):**
 
 | Field | Value |
 |---|---|
-| Engine commit | `9283e64` (clean tree) |
+| Engine commit | `e3da626` (clean tree) |
 | Corpus | v0 (2 apps, 42 cases: 20 bugs, 22 clean including 2 baselines) |
-| Date, machine | 2026-11-30, Sanay's MacBook Air, Node v24.22.3 |
-| Results | `~/.riron/evals/20261201T030556Z-4ba930b0/` (`results.json`, `score.json`) |
+| Machine | Sanay's MacBook Air, Node v24.22.3 |
+| Results | `~/.riron/evals/20261203T031327Z-93f08f5e/` (`results.json`, `score.json`). Pin this folder when Task 6d adds eval retention |
 | Planted-bug recall | 11/20 = 55.0 % (beta target 40 %) |
 | Suspected precision | 15/15 = 100 % (beta target 50 %) |
 | Suspected false positives per 100 inspections | 0/42 = 0.0 (completed clean runs: 22) |
 | Confirmed metrics | n/a until the gate (Task 10) |
 | Could-not-verify | 0/42 |
 | Outcomes | caught 11, change-only 5, missed 4, ok 22 |
-| Run time | 155.5 s (about 2 s per todo-api case, 3 s per notes-app case; `bug-logger-drops-next` about 17 s, `bug-tags-infinite-loop` about 34 s) |
+| Run time | 155.8 s |
 
 Recall by tag:
 
@@ -72,9 +72,18 @@ Recall by tag:
 | Layer | route 5/10, middleware 1/1, data 1/4, startup 3/3, cli 1/2 |
 | Probe type | generated-http 7/12, generated-cli 1/1, startup 3/3, needs-custom-probe 0/4 |
 
-Per case: missed = `todo-api/bug-unknown-id-crash`, `todo-api/bug-delete-wrong-items`, `notes-app/bug-cli-list-empty-tags`, `notes-app/bug-post-overwrites-slug`; change-only = `todo-api/bug-list-off-by-one`, `todo-api/bug-stats-done-count`, `todo-api/bug-post-no-validation`, `notes-app/bug-list-order-reversed`, `notes-app/bug-response-schema-drops-tags`; every other bug caught; all 22 clean cases `ok`. Same outcomes in two earlier verification runs.
+Per case: missed = `todo-api/bug-unknown-id-crash`, `todo-api/bug-delete-wrong-items`, `notes-app/bug-cli-list-empty-tags`, `notes-app/bug-post-overwrites-slug`; change-only = `todo-api/bug-list-off-by-one`, `todo-api/bug-stats-done-count`, `todo-api/bug-post-no-validation`, `notes-app/bug-list-order-reversed`, `notes-app/bug-response-schema-drops-tags`; every other bug caught; all 22 clean cases `ok`. `todo-api/clean-router-refactor` (8 probes) and `notes-app/clean-plugin-refactor` (9 probes) are all `same`, with the same probe sets as their apps' `clean-baseline`.
 
-Read with care: the corpus is self-written and small (0 false positives in 22 clean runs still allows a real rate of several percent), so these are a baseline for comparing engine changes, not product numbers.
+Read with care: the corpus is self-written and small (0 false positives in 22 clean runs still allows a real rate of several percent). These numbers are for comparing engine changes, not product claims.
+
+**History:**
+
+| Date | Engine commit | Results | Recall | Precision | FP per 100 | Change from the previous row |
+|---|---|---|---|---|---|---|
+| 2026-11-30 | `9283e64` (Task 5) | `20261201T030556Z-4ba930b0` | 11/20 | 15/15 | 0/42 | First baseline. The two refactor cases showed `only-in-new`/`only-in-reference` verdicts (13 and 12 probes), with no findings |
+| 2026-12-01 | `1177833` work in progress (Task 5b reference) | `20261201T231959Z-73631cca` | 11/20 | 15/15 | 0/42 | Mounted routers resolved: both refactor cases all `same` with their base apps' probe sets (8 and 9); every other case unchanged |
+| 2026-12-01 to 12-02 | Task 6, 6b, 6c verification runs | `20261201T235000Z-a743b07f`, `20261202T010036Z-9a21163e`, `20261203T024523Z-f2c1c766` | 11/20 | 15/15 | 0/42 | No per-case change (outcomes, findings, probes, verdicts) |
+| **2026-12-02** | **`e3da626` (Tasks 6b and 6c)** | **`20261203T031327Z-93f08f5e`** | **11/20** | **15/15** | **0/42** | **Current baseline.** Identical per case to the 6c verification run |
 
 ## Backlog
 
