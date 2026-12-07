@@ -39,7 +39,8 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 6b | Snapshot objects in a Riron-owned folder; secret files never snapshotted; `promptId` (`docs/tasks/task-06b.md`) | Accepted; Verified 2026-12-02; committed `e3da626` together with 6b/6c, pushed (approved 2026-12-02) | Repository `objects/` byte-identical after capture and export; `.env` and `.env.*` (except `.env.example`, `.env.sample` and `.env.template`) never in a snapshot or run copy |
 | 6c | Persistent per-project object store, no alternates; `.git` byte-identical including timestamps; test hygiene (`docs/tasks/task-06c.md`) | Accepted; Verified 2026-12-02; committed `e3da626` together with 6b/6c, pushed (approved 2026-12-02) | Capture never consults the repository's objects; whole git common dir identical in content and mtimes; store capped and safe under concurrent captures |
 | 6d | Retention for snapshot and reference exports, and eval results (`docs/tasks/task-06d.md`; before Task 7) | Accepted; Verified 2026-12-03 (Revisions 1 and 2); committed `d541440`, pushed (approved 2026-12-03) | Today nothing removes complete exports in `<home>/snapshots/<project>/<treeId>/` (only incomplete ones), and `<home>/evals/` has no retention either. Keep the newest N per project, never one in use, under the same disk floor |
-| 7 | Fast checks and reference cache (`docs/tasks/task-07.md`) | In progress: Revision 2 done and verified (blind suites, awake-time limit, adaptive timeout); Revision 3 done and verified 2026-12-06 (7 clean patches, sleep re-run rule, awake time in the probe stage, recall two ways; final evals run); waiting for commit approval | Project scripts (build, typecheck, lint, test) on reference and new version in run copies; per-diagnostic and per-test comparison; reference results cached by tree id; `check-regression` findings skip probes |
+| 7 | Fast checks and reference cache (`docs/tasks/task-07.md`) | Accepted; Verified 2026-12-06 (Revisions 1 to 3); committed `8aa1778`, pushed (approved 2026-12-06) | Project scripts (build, typecheck, lint, test) on reference and new version in run copies; per-diagnostic and per-test comparison; reference results cached by tree id; `check-regression` findings skip probes; awake-time limits and sleep re-runs; corpus v1 with blind suites |
+| 7c | Restart after a crash; no knock-on findings (`docs/tasks/task-07c.md`) | Spec drafted 2026-12-06, for Sanay's review | Precision first: a crash is one finding; the new version restarts (at most 2 per inspection) and the remaining probes run; probes that can't run are `not-run`, never findings. Target: v0 `--no-checks` precision 23/23 |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
 | 10 | Gate and reference policy | Planned | |
@@ -49,34 +50,40 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 
 **Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline per case: outcome, findings, and each probe's verdict. Any difference is explained in that task's review before it is accepted. When an accepted change moves the numbers on purpose, a clean run on its commit becomes the new baseline and the old one moves to the history table.
 
-**Current baseline (single, set 2026-12-02 after Tasks 6b and 6c):**
+**Current baseline (single, set 2026-12-06 after Task 7): corpus v1, engine `8aa1778`.**
 
 | Field | Value |
 |---|---|
-| Engine commit | `e3da626` (clean tree) |
-| Corpus | v0 (2 apps, 42 cases: 20 bugs, 22 clean including 2 baselines) |
-| Machine | Sanay's MacBook Air, Node v24.22.3 |
-| Results | `~/.riron/evals/20261203T031327Z-93f08f5e/` (`results.json`, `score.json`). Pin this folder when Task 6d adds eval retention |
-| Planted-bug recall | 11/20 = 55.0 % (beta target 40 %) |
-| Suspected precision | 15/15 = 100 % (beta target 50 %) |
-| Suspected false positives per 100 inspections | 0/42 = 0.0 (completed clean runs: 22) |
-| Confirmed metrics | n/a until the gate (Task 10) |
-| Could-not-verify | 0/42 |
-| Outcomes | caught 11, change-only 5, missed 4, ok 22 |
-| Run time | 155.8 s |
+| Engine commit | `8aa1778` (clean tree) |
+| Corpus | v1 (3 apps, 57 cases: 27 bugs, 30 clean including 3 baselines). `todo-api` and `notes-app` carry `node:test` suites **written blind to the planted bugs** (67 and 70 tests; a separate subagent saw only copies of the apps, checked from its tool log), but by us. For comparison, the earlier bug-aware suites also caught 20/20 v0 bugs. `ts-utils` is TypeScript 5.9 with Vitest |
+| Machine | Sanay's MacBook Air, Node v24.22.3, every run under `caffeinate -i` |
+| Results | v1: `20261207T015439Z-945a9b4d` (clean commit), plus `20261207T004037Z-30269468` and `20261207T004916Z-bad719c4` (same code, just before the commit; identical per case apart from one reference time in a finding's text). v0 `--no-checks`: `20261207T014636Z-f6f9e041` (clean commit), identical to `20261207T003126Z-75734bb2`. All pinned |
+| **Recall with checks** (headline) | **23/27 = 85.2 %** (beta target 40 %) |
+| Suspected precision with checks | 23/23 = 100 % (beta target 50 %) |
+| **Recall, probe-only** (what a project with no tests gets; v0 `--no-checks`) | **13/27 = 48.1 %. The figure Task 8 must raise** |
+| **Precision, probe-only** | **17/23 = 73.9 %**: the 6 invalid findings are crash knock-ons in `ts-utils/bug-renamed-status-property` (the app ends on `GET /chunk`, and the 6 later probes each report `app-ended`). Task 7c's target is 23/23 |
+| Suspected false positives on clean cases | 0/30, with checks and probe-only |
+| Could-not-verify | 0/57 |
+| Outcomes | with checks: caught 23, missed 4, ok 30. Probe-only: caught 13, change-only 5, missed 9, ok 30 |
+| Fast checks | latency median 3.3 to 4.1 s, max 36 to 37 s (`todo-api/bug-logger-drops-next`, killed at the 30 s adaptive limit); reference results from the cache 79/84 |
+| Recall by stage | probes only 0, checks only 10, both 13, neither 4 (the four `ts-utils` bugs the fast checks miss by design) |
+| Run time | v1 about 8 to 9 minutes; v0 `--no-checks` about 190 s |
 
-Recall by tag:
+Recall by tag (with checks / probe-only):
 
 | Tag | Values |
 |---|---|
-| Severity | high 8/10, medium 2/7, low 1/3 |
-| Category | crash 6/8, hang 2/2, startup 3/3, wrong-result 0/4, input-handling 0/1, data-integrity 0/2 |
-| Layer | route 5/10, middleware 1/1, data 1/4, startup 3/3, cli 1/2 |
-| Probe type | generated-http 7/12, generated-cli 1/1, startup 3/3, needs-custom-probe 0/4 |
+| Severity | high 12/12 / 10/12, medium 8/10 / 2/10, low 3/5 / 1/5 |
+| Category | crash 9/9 / 7/9, hang 2/2 / 2/2, startup 4/4 / 4/4, wrong-result 5/7 / 0/7, input-handling 1/2 / 0/2, data-integrity 2/3 / 0/3 |
+| Layer | route 11/11 / 6/11, middleware 1/1 / 1/1, data 5/8 / 1/8, startup 4/4 / 4/4, cli 2/3 / 1/3 |
+| Probe type | generated-http 13/13 / 8/13, generated-cli 1/1 / 1/1, startup 4/4 / 4/4, needs-custom-probe 5/9 / 0/9 |
 
-Per case: missed = `todo-api/bug-unknown-id-crash`, `todo-api/bug-delete-wrong-items`, `notes-app/bug-cli-list-empty-tags`, `notes-app/bug-post-overwrites-slug`; change-only = `todo-api/bug-list-off-by-one`, `todo-api/bug-stats-done-count`, `todo-api/bug-post-no-validation`, `notes-app/bug-list-order-reversed`, `notes-app/bug-response-schema-drops-tags`; every other bug caught; all 22 clean cases `ok`. `todo-api/clean-router-refactor` (8 probes) and `notes-app/clean-plugin-refactor` (9 probes) are all `same`, with the same probe sets as their apps' `clean-baseline`.
+Notes for reading it:
+- Check recall comes from suites far more thorough than typical projects: 67 and 70 tests for two small apps, where many real projects have few or no tests. Every eval summary therefore reports recall both ways, and probe-only is the figure that later tasks (Task 8 first) must raise.
+- **"Behaviour changed, tests not updated" is a real finding category.** A clean change that alters tested behaviour without updating the tests makes the project's own tests go red. The corpus's 10 such clean cases update their tests, as a careful agent would. Task 8's judge should label this "intended change, tests need updating", not a regression.
+- The corpus is self-written and small (0 false positives in 30 clean runs still allows a real rate of several percent). These numbers are for comparing engine changes, not for product claims.
 
-Read with care: the corpus is self-written and small (0 false positives in 22 clean runs still allows a real rate of several percent). These numbers are for comparing engine changes, not product claims.
+**Previous baseline (corpus v0, `e3da626`, `20261203T031327Z-93f08f5e`):** recall 11/20, precision 15/15, 0/42 false positives; outcomes caught 11, change-only 5, missed 4, ok 22. The v1 corpus's 42 v0 cases still give exactly this under `--no-checks`.
 
 **History:**
 
@@ -85,8 +92,9 @@ Read with care: the corpus is self-written and small (0 false positives in 22 cl
 | 2026-11-30 | `9283e64` (Task 5) | `20261201T030556Z-4ba930b0` | 11/20 | 15/15 | 0/42 | First baseline. The two refactor cases showed `only-in-new`/`only-in-reference` verdicts (13 and 12 probes), with no findings |
 | 2026-12-01 | `1177833` work in progress (Task 5b reference) | `20261201T231959Z-73631cca` | 11/20 | 15/15 | 0/42 | Mounted routers resolved: both refactor cases all `same` with their base apps' probe sets (8 and 9); every other case unchanged |
 | 2026-12-01 to 12-02 | Task 6, 6b, 6c verification runs | `20261201T235000Z-a743b07f`, `20261202T010036Z-9a21163e`, `20261203T024523Z-f2c1c766` | 11/20 | 15/15 | 0/42 | No per-case change (outcomes, findings, probes, verdicts) |
-| **2026-12-02** | **`e3da626` (Tasks 6b and 6c)** | **`20261203T031327Z-93f08f5e`** | **11/20** | **15/15** | **0/42** | **Current baseline.** Identical per case to the 6c verification run |
+| 2026-12-02 | `e3da626` (Tasks 6b and 6c) | `20261203T031327Z-93f08f5e` | 11/20 | 15/15 | 0/42 | Baseline for corpus v0 until 2026-12-06. Identical per case to the 6c verification run |
 | 2026-12-03 | `d541440` (Task 6d with Revisions 1 and 2) | `20261203T155153Z-8ba4a14a`, `20261203T230712Z-913f589c` | 11/20 | 15/15 | 0/42 | Matches the current baseline per case (outcomes, findings, probe verdicts), so the baseline stays `e3da626`. A Revision 1 run (`20261203T160740Z-fb2ad0aa`) differed in 2 cases (a start timeout, and a CLI probe timeout counted as a false positive); first put down to load, found on 2026-12-06 to be the Mac's idle sleep; it's not counted |
+| **2026-12-06** | **`8aa1778` (Task 7, Revisions 1 to 3)** | **`20261207T015439Z-945a9b4d` (v1), `20261207T014636Z-f6f9e041` (v0 `--no-checks`)** | **23/27 with checks; 13/27 probe-only** | **23/23; 17/23 probe-only** | **0/57** | **Current baseline; corpus v1 (57 cases).** The 42 v0 cases are unchanged per case under `--no-checks`. Earlier Task 7 runs are not counted: bug-aware suites, and runs that spanned Mac sleep |
 
 ## Backlog
 
@@ -95,7 +103,8 @@ Read with care: the corpus is self-written and small (0 false positives in 22 cl
 | Done (Task 5b, `1177833`) | **Discovery resolves mounted routers.** Express: `app.use('/prefix', router)` where the router is defined in the same file or a required file (`require('./routes/x')` with `module.exports = router`). Fastify: `register(plugin, { prefix })`. Today these routes are found without the prefix (with a warning) | `todo-api/clean-router-refactor` and `notes-app/clean-plugin-refactor` show the same probes as their base apps, all `same`; every other corpus case unchanged from the eval baseline |
 | Medium | **Router patterns 5b leaves unresolved**, in this order: (1) named or destructured router imports (`const { router } = require(...)`, `import { r } from`, `require('./x').router`, `module.exports = { router }`); (2) factory-built routers (`const r = makeRouter()`, `app.use('/x', build())`); then the rest from the Task 5b review (`app.route('/x').get()`, nested Fastify `register` without a prefix, dynamic `import()`, same-file Fastify plugins, `fastify-plugin`, Fastify `app.route({ url })`, tsconfig path aliases, folder `main`). Revisit after tester feedback (Task 11) | Each pattern resolves in a discovery test, and the corpus matches the eval baseline |
 | High | **Runner command for composite test scripts.** The self-check took 334 s because Riron's `test` script is composite (`test:main && test:timing`), so related mode was off and the full suite ran by exit status on both sides. Composite test scripts are common. Add an optional recipe field (for example `checks.testRunner: ["vitest", "run"]`) naming the runner command, so related selection and per-test results work for composite scripts | With the field set, a composite-script project gets related selection and per-test verdicts; the self-check on `~/projects/riron` is measured again |
-| High (revisit right after Task 7) | **Use the agent's own install.** When the lockfile changed but the project's `node_modules` already matches the new lockfile (the agent ran the install itself; check `node_modules/.package-lock.json` for npm, `node_modules/.modules.yaml` for pnpm, and the equivalents for yarn and bun), run the new version's checks with that `node_modules` and use the reference's cached results, instead of could-not-verify. No install is run by Riron | A dependency-change turn whose `node_modules` matches its lockfile gets real check verdicts; a mismatch still gives could-not-verify; tests for each package manager's marker |
+| High (Task 7c, before the agent's-own-install item) | **Crash knock-on findings.** When the new version's app ends during probing, every later probe is a separate `app-ended` finding: 6 invalid findings in `ts-utils/bug-renamed-status-property`, which put v0 `--no-checks` precision at 17/23. Promoted by Sanay on 2026-12-06: precision is the KPI that matters most, and this noise hits projects with no tests | `docs/tasks/task-07c.md` §5: 1 finding in that case with checks off, v0 precision 23/23, every other case unchanged apart from the expected `todo-api/bug-post-unhandled-rejection` change, a second bug after a crash still found |
+| High (revisit right after Task 7c) | **Use the agent's own install.** When the lockfile changed but the project's `node_modules` already matches the new lockfile (the agent ran the install itself; check `node_modules/.package-lock.json` for npm, `node_modules/.modules.yaml` for pnpm, and the equivalents for yarn and bun), run the new version's checks with that `node_modules` and use the reference's cached results, instead of could-not-verify. No install is run by Riron | A dependency-change turn whose `node_modules` matches its lockfile gets real check verdicts; a mismatch still gives could-not-verify; tests for each package manager's marker |
 | Medium | **Hold an idle-sleep assertion during an inspection.** On macOS, start `caffeinate -i -w <enginePid>` via execFile while an inspection runs; Windows and Linux equivalents in Milestone 2 task 10. Closing the lid still sleeps the Mac, so the Task 7 sleep re-run rule stays | An inspection on battery with a short idle-sleep setting completes without `suspendedMs`; the assertion ends when the engine exits |
 | Decide before Task 11 | **Other secret file patterns** kept out of snapshots: `*.pem`, `*.key`, `id_rsa*`, `credentials.json`, `.npmrc` with tokens. Trade-off: excluding a file the app needs (for example a local HTTPS key) can stop it starting, which turns a working check into could-not-verify | A decided list in `src/snapshot/secrets.ts`, each pattern tested, and a clear warning when a needed file is left out |
 | Done (Task 5b, `1177833`) | Eval runner's "+uncommitted-changes" check runs `git status -- .` from `src/eval/`, so it only sees edits inside that folder. It should check the whole engine package | A dirty file elsewhere in `packages/engine` marks the results |
