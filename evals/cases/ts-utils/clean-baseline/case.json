@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-baseline",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "No change at all. The base app compared with itself must produce no findings; its existing type error and failing test are the same on both sides.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

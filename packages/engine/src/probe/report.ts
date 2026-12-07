@@ -4,18 +4,19 @@ import { join, resolve } from 'node:path';
 import type { ProbeNoise, ProbeResult, Verdict } from './compare.js';
 import type { Probe } from './format.js';
 import type { Binding, Observation } from './run.js';
+import type { ChecksSection } from '../checks/types.js';
 
 export const INSPECTIONS_DIR = 'inspections';
 export const KEEP_INSPECTIONS = 20;
 export const INSPECTION_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 
-export type ReportStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start';
+export type ReportStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start' | 'skipped';
 export type RunName = 'reference-a' | 'reference-b' | 'new';
 
 /** A suspected finding. Never "confirmed": only the gate (Task 10) can confirm. */
 export interface Finding {
-  kind: 'new-failure' | 'new-version-fails-to-start';
-  evidenceLevel: 'differential probe';
+  kind: 'new-failure' | 'new-version-fails-to-start' | 'check-regression';
+  evidenceLevel: 'differential probe' | 'fast check';
   label: 'suspected';
   summary: string;
   probeId?: string;
@@ -35,6 +36,8 @@ export interface RunStart {
   signal?: string | null;
   logTail?: string;
   warnings: string[];
+  /** Time the machine was suspended (asleep) while the app started; only present when above 0. */
+  suspendedMs?: number;
 }
 
 export interface RunTiming {
@@ -59,6 +62,10 @@ export interface Report {
   discovery: { routes: number; pages: number; bins: number };
   runs: RunStart[];
   warnings: string[];
+  /** The fast checks of Task 7 (absent when they were turned off). */
+  checks?: ChecksSection;
+  /** Why the probe stage did not run (for example `fast-check failure`). */
+  probesSkipped?: string;
 }
 
 export interface RunObservations {

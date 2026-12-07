@@ -1,5 +1,12 @@
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { CHECKS_DIR } from '../checks/cache.js';
+import type { AcquireCacheOptions, CacheRetentionOptions } from '../checks/cache.js';
+import { DOCUMENTATION_ONLY_REASON, diffListings, isDocumentationOnly, listTree } from '../checks/changed.js';
+import type { ChangedFiles, GitRunner, TreeListing } from '../checks/changed.js';
+import type { TimeoutPolicy } from '../checks/compare.js';
+import { runChecks, skippedSection } from '../checks/run.js';
+import type { ChecksOutcome } from '../checks/run.js';
 import { SNAPSHOTS_DIR } from '../home/index.js';
 import { runDifferential } from '../probe/differential.js';
 import type { DifferentialResult } from '../probe/differential.js';
@@ -36,6 +43,23 @@ export interface DiffProjectOptions {
   exportLease?: AcquireExportOptions;
   /** Overrides for the lease heartbeat (tests inject a short interval and a clock). */
   leaseHeartbeat?: LeaseHeartbeatOptions;
+  /** Run the fast checks (build, typecheck, lint, test) before the probes. Default true. */
+  checks?: boolean;
+  /** Fast checks only: write the report without a probe stage (the `check` command). */
+  checksOnly?: boolean;
+  /** Overrides for the fast checks (tests inject the cache folder, waiting, retention and a git recorder). */
+  checkOptions?: {
+    /** The project's check cache folder. Default `<home>/checks/<project>`. */
+    cacheDir?: string;
+    lease?: AcquireCacheOptions;
+    retention?: CacheRetentionOptions;
+    git?: GitRunner;
+    baseEnv?: NodeJS.ProcessEnv;
+    /** The floor and the factor of the new version's adaptive time limit (default 30 s and 5). */
+    timeoutPolicy?: TimeoutPolicy;
+    /** The clock behind every check's time limit. */
+    clock?: { now?: () => number; tickMs?: number; suspendGapMs?: number };
+  };
 }
 
 /**
@@ -58,6 +82,8 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
   let newLease: ExportLease | undefined;
   let referenceLease: ExportLease | undefined;
   let heartbeat: LeaseHeartbeat | undefined; // keeps the leases live for as long as the inspection runs
+  const useChecks = options.checks !== false;
+  let newListing: TreeListing | undefined;
   try {
     try {
       if (realpathSync(snapshot.repoRoot) !== realpathSync(projectRoot)) {
@@ -69,6 +95,14 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
       newExportDir = newLease.exportDir;
       heartbeat = startLeaseHeartbeat([newLease.leasePath], options.leaseHeartbeat);
       await recordExportState(projectDir, { latestSnapshot: snapshot.treeId });
+      // The new tree can only be read through Riron's own object store, and only while the capture's
+      // lease holds it: list its files now, before disposeSnapshot lets the store be cleared.
+      if (useChecks) {
+        newListing = await listTree(snapshot.repoRoot, snapshot.treeId, {
+          ...(snapshot.objectDir === undefined ? {} : { objectDir: snapshot.objectDir }),
+          ...(options.checkOptions?.git === undefined ? {} : { git: options.checkOptions.git }),
+        });
+      }
     } finally {
       storeWarnings = (await disposeSnapshot(snapshot, options.storeGuard)).warnings;
     }
@@ -83,6 +117,45 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
     });
     referenceLease = reference.lease;
     if (referenceLease !== undefined) heartbeat?.add(referenceLease.leasePath);
+
+    let checks: ChecksOutcome | undefined;
+    let skipProbes: { status: 'compared' | 'skipped'; reason: string } | undefined;
+    if (useChecks && newListing !== undefined) {
+      // The reference tree is in the user's repository: a plain read, no object directory.
+      const referenceListing = await listTree(snapshot.repoRoot, reference.treeId, {
+        ...(options.checkOptions?.git === undefined ? {} : { git: options.checkOptions.git }),
+      });
+      const changed: ChangedFiles = diffListings(referenceListing, newListing);
+      if (isDocumentationOnly(changed)) {
+        checks = { section: skippedSection(DOCUMENTATION_ONLY_REASON, changed, startedAt), findings: [] };
+        skipProbes = { status: 'skipped', reason: DOCUMENTATION_ONLY_REASON };
+      } else {
+        checks = await runChecks({
+          home: options.home,
+          projectRoot: snapshot.repoRoot,
+          cacheDir: options.checkOptions?.cacheDir ?? join(options.home, CHECKS_DIR, projectFolderName(snapshot.repoRoot)),
+          referenceExportDir: reference.exportDir,
+          newExportDir,
+          referenceTreeId: reference.treeId,
+          newTreeId: snapshot.treeId,
+          changed,
+          recipe: options.recipe,
+          startedAt,
+          ...(options.checkOptions?.baseEnv === undefined ? {} : { baseEnv: options.checkOptions.baseEnv }),
+          ...(options.checkOptions?.timeoutPolicy === undefined ? {} : { timeoutPolicy: options.checkOptions.timeoutPolicy }),
+          ...(options.checkOptions?.clock === undefined ? {} : { clock: options.checkOptions.clock }),
+          ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+          ...(heartbeat === undefined ? {} : { heartbeat }),
+          ...(options.checkOptions?.lease === undefined ? {} : { lease: options.checkOptions.lease }),
+          ...(options.checkOptions?.retention === undefined ? {} : { retention: options.checkOptions.retention }),
+        });
+        if (checks.findings.length > 0) skipProbes = { status: 'compared', reason: 'fast-check failure' };
+        else if (options.checksOnly === true) skipProbes = { status: 'compared', reason: 'fast checks only' };
+      }
+    } else if (options.checksOnly === true) {
+      skipProbes = { status: 'compared', reason: 'fast checks only' };
+    }
     return await runDifferential({
       home: options.home,
       projectRoot: snapshot.repoRoot,
@@ -94,6 +167,8 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
       newTreeId: snapshot.treeId,
       startedAt,
       warnings: [...snapshot.warnings, ...storeWarnings, ...reference.warnings],
+      ...(checks === undefined ? {} : { checks: checks.section, checkFindings: checks.findings }),
+      ...(skipProbes === undefined ? {} : { skipProbes }),
       ...(options.probes === undefined ? {} : { probes: options.probes }),
       ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
       ...(options.signal === undefined ? {} : { signal: options.signal }),

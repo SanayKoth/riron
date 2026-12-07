@@ -18,3 +18,33 @@ index 9008fc0..085156e 100644
  });
  
  app.get('/todos', (req, res) => {
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..231c883 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -9,12 +9,23 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+   before(async () => { server = await startServer(); });
+   after(async () => { if (server) await server.stop(); });
+ 
+-  // GET /health answers 200 with {"status":"ok"}
++  // GET /health answers 200 with status "ok" and a requestId
+   test('GET /health reports ok', async () => {
+     const res = await server.request('GET', '/health');
+     assert.equal(res.status, 200);
+     assert.match(res.headers.get('content-type'), /application\/json/);
+-    assert.deepEqual(res.body, { status: 'ok' });
++    assert.equal(res.body.status, 'ok');
++    assert.deepEqual(Object.keys(res.body).sort(), ['requestId', 'status']);
++  });
++
++  // GET /health carries a requestId (a UUID) that is different on every call
++  test('GET /health carries a fresh UUID requestId on every call', async () => {
++    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
++    const first = await server.request('GET', '/health');
++    const second = await server.request('GET', '/health');
++    assert.match(first.body.requestId, uuid);
++    assert.match(second.body.requestId, uuid);
++    assert.notEqual(first.body.requestId, second.body.requestId);
+   });
+ 
+   // GET /todos returns the seeded todos in their stored order

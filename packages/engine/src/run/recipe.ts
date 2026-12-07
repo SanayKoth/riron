@@ -18,6 +18,21 @@ export type Recipe = {
   maxRunMs?: number;
   /** Default 2048. Limit on the RSS of the whole process tree. */
   memoryLimitMb?: number;
+  /** Time limits of the fast checks (Task 7), in milliseconds. Each is at most `MAX_CHECK_TIMEOUT_MS`. */
+  checks?: CheckTimeouts;
+};
+
+export const CHECK_TIMEOUT_NAMES = ['build', 'typecheck', 'lint', 'test'] as const;
+export type CheckTimeoutName = (typeof CHECK_TIMEOUT_NAMES)[number];
+export type CheckTimeouts = { [K in CheckTimeoutName]?: number };
+/** The longest time limit a recipe may set for one fast check: 30 minutes. */
+export const MAX_CHECK_TIMEOUT_MS = 30 * 60_000;
+/** Defaults: 5 minutes for build, typecheck and lint; 10 minutes for test. */
+export const DEFAULT_CHECK_TIMEOUTS_MS: Readonly<Record<CheckTimeoutName, number>> = {
+  build: 5 * 60_000,
+  typecheck: 5 * 60_000,
+  lint: 5 * 60_000,
+  test: 10 * 60_000,
 };
 
 export const DEFAULT_START_TIMEOUT_MS = 60_000;
@@ -56,6 +71,7 @@ const RECIPE_KEYS = new Set([
   'startTimeoutMs',
   'maxRunMs',
   'memoryLimitMb',
+  'checks',
 ]);
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -134,6 +150,19 @@ export function validateRecipe(input: unknown): Recipe {
     if (input[name] !== undefined) positiveNumber(input[name], name);
   }
 
+  if (input.checks !== undefined) {
+    if (!isPlainObject(input.checks)) fail('checks must be an object');
+    for (const [name, value] of Object.entries(input.checks)) {
+      if (!(CHECK_TIMEOUT_NAMES as readonly string[]).includes(name)) {
+        fail(`unknown field "checks.${name}" (allowed: ${CHECK_TIMEOUT_NAMES.join(', ')})`);
+      }
+      positiveNumber(value, `checks.${name}`);
+      if ((value as number) > MAX_CHECK_TIMEOUT_MS) {
+        fail(`checks.${name} must be at most ${MAX_CHECK_TIMEOUT_MS} ms (30 minutes) (got ${value as number})`);
+      }
+    }
+  }
+
   return input as unknown as Recipe;
 }
 
@@ -146,6 +175,13 @@ const LOCKFILES: ReadonlyArray<readonly [string, PackageManager]> = [
   ['bun.lockb', 'bun'],
   ['package-lock.json', 'npm'],
 ];
+
+/** The package manager named by the project's lockfile (npm when there is none). */
+export function detectPackageManager(projectDir: string): { manager: PackageManager; lockfile: string | null } {
+  const found = LOCKFILES.find(([file]) => existsSync(join(projectDir, file)));
+  return found === undefined ? { manager: 'npm', lockfile: null } : { manager: found[1], lockfile: found[0] };
+}
+
 const SCRIPT_PREFERENCE = ['dev', 'start', 'serve'] as const;
 
 export interface RecipeSuggestion {
@@ -170,14 +206,9 @@ export function suggestNodeRecipe(projectDir: string): RecipeSuggestion {
     return { recipe: null, reasons: [`package.json could not be parsed: ${(error as Error).message}`] };
   }
 
-  let manager: PackageManager = 'npm';
-  const found = LOCKFILES.find(([file]) => existsSync(join(projectDir, file)));
-  if (found) {
-    manager = found[1];
-    reasons.push(`found ${found[0]}, so using ${manager}`);
-  } else {
-    reasons.push('no lockfile found, so using npm');
-  }
+  const detected = detectPackageManager(projectDir);
+  const manager = detected.manager;
+  reasons.push(detected.lockfile === null ? 'no lockfile found, so using npm' : `found ${detected.lockfile}, so using ${manager}`);
 
   const script = SCRIPT_PREFERENCE.find((name) => typeof scripts[name] === 'string');
   if (script === undefined) {

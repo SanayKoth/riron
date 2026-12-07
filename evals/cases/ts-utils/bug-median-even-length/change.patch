@@ -1,0 +1,13 @@
+diff --git a/src/stats.ts b/src/stats.ts
+index 67da259..efa5596 100644
+--- a/src/stats.ts
++++ b/src/stats.ts
+@@ -18,7 +18,7 @@ export function median(values: readonly number[]): number {
+   const sorted = [...values].sort((a, b) => a - b);
+   const middle = Math.floor(sorted.length / 2);
+   if (sorted.length % 2 === 1) return sorted[middle] ?? 0;
+-  return ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
++  return sorted[middle] ?? 0;
+ }
+ 
+ /** Nearest-rank percentile, `p` from 0 to 100. */

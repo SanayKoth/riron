@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-existing-failing-test-left-failing",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "parseCsvLine is refactored but the known quoted-comma bug stays. test/known-issues.test.ts fails before and after, so it is same-fail and not a finding.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

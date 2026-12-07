@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-flaky-test",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "A new test fails the first time it runs in a project copy and passes on re-run (it leaves a marker file in the copy). The flake guard re-runs it and the verdict is flaky, with no finding.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

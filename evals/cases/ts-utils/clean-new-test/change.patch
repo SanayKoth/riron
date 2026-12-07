@@ -1,0 +1,17 @@
+diff --git a/test/arrays.test.ts b/test/arrays.test.ts
+index 8c2cabd..27b960a 100644
+--- a/test/arrays.test.ts
++++ b/test/arrays.test.ts
+@@ -34,6 +34,12 @@ describe('groupBy', () => {
+   });
+ });
+ 
++describe('chunk with strings', () => {
++  it('works for any item type', () => {
++    expect(chunk(['a', 'b', 'c'], 2)).toEqual([['a', 'b'], ['c']]);
++  });
++});
++
+ describe('sum', () => {
+   it('adds the numbers up', () => {
+     expect(sum([1, 2, 3.5])).toBe(6.5);

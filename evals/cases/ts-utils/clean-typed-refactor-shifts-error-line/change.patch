@@ -1,0 +1,18 @@
+diff --git a/src/legacy.ts b/src/legacy.ts
+index 0142f46..8365562 100644
+--- a/src/legacy.ts
++++ b/src/legacy.ts
+@@ -2,6 +2,13 @@
+ // - parseCsvLine splits inside quoted fields (see test/known-issues.test.ts);
+ // - legacyDefaults has a stray property that the type does not allow.
+ 
++export interface CsvOptions {
++  delimiter: string;
++  trim: boolean;
++}
++
++export type CsvRow = readonly string[];
++
+ export function parseCsvLine(line: string): string[] {
+   return line.split(',').map((field) => field.trim());
+ }

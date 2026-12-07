@@ -1,0 +1,21 @@
+diff --git a/src/server.ts b/src/server.ts
+index 6d81054..41bb852 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
+ import { chunk } from './arrays.ts';
+ import { describe } from './stats.ts';
+ import { slugify, titleCase } from './strings.ts';
++import { requestId } from './request-id.ts';
+ 
+ interface HandlerResult {
+   status: number;
+@@ -50,7 +51,7 @@ createServer((request, response) => {
+   const url = new URL(request.url ?? '/', `http://${host}`);
+   const handler = request.method === 'GET' ? routes.get(url.pathname) : undefined;
+   const result: HandlerResult = handler === undefined ? { status: 404, body: { error: 'not found' } } : handler(url);
+-  response.writeHead(result.status, { 'content-type': 'application/json' });
++  response.writeHead(result.status, { 'content-type': 'application/json', 'x-request-id': requestId() });
+   response.end(JSON.stringify(result.body));
+ }).listen(port, host, () => {
+   console.log(`ts-utils listening on http://${host}:${port}`);

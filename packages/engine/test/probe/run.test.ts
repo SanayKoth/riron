@@ -9,6 +9,7 @@ const http = require('http');
 http.createServer((req, res) => {
   if (req.url === '/crash') { console.log('about to crash'); process.exit(3); }
   if (req.url === '/slow') return;
+  if (req.url === '/later') return setTimeout(() => res.end('late'), 900);
   if (req.url === '/redir') { res.writeHead(302, { location: '/elsewhere' }); return res.end(); }
   if (req.url === '/echo') {
     let body = '';
@@ -20,7 +21,8 @@ http.createServer((req, res) => {
 }).listen(Number(process.env.PORT), '127.0.0.1');
 `;
 const files = {
-  'package.json': JSON.stringify({ name: 'app', bin: { hang: 'hang.js', cat: 'cat.js', env: 'env.js', shell: 'tool.sh', sh2: 'tool2' } }),
+  'package.json': JSON.stringify({ name: 'app', bin: { sleepy: 'sleepy.js', hang: 'hang.js', cat: 'cat.js', env: 'env.js', shell: 'tool.sh', sh2: 'tool2' } }),
+  'sleepy.js': `setTimeout(() => console.log('done'), 900);\n`,
   'hang.js': `console.log(process.pid); setInterval(() => {}, 1000);\n`,
   'cat.js': `process.stdin.pipe(process.stdout); process.stdin.on('end', () => process.exitCode = 4);\n`,
   'env.js': `console.log(JSON.stringify({ key: process.env.ANTHROPIC_API_KEY ?? null, home: process.env.HOME, port: process.env.PORT, cwd: process.cwd() }));\n`,
@@ -38,6 +40,54 @@ async function start() {
   expect(handle.result.status).toBe('ready');
   return handle;
 }
+
+describe('runProbes in awake time (a simulated sleep: the injected clock jumps; nothing really sleeps)', () => {
+  const sleepClock = () => {
+    let offset = 0;
+    return { clock: { now: () => performance.now() + offset, tickMs: 25 }, sleep: (ms: number) => void (offset += ms) };
+  };
+
+  it('an HTTP probe that spans a sleep longer than its timeout does not time out early, and records the sleep', async () => {
+    const handle = await start();
+    const { clock, sleep } = sleepClock();
+    setTimeout(() => sleep(600_000), 200);
+    const { observations } = await runProbes(handle, [get('/later', { timeoutMs: 5000 })], handle.appRoot, { recipe, clock });
+    expect(observations[0]).toMatchObject({ status: 200, body: 'late' });
+    expect(observations[0]?.error).toBeUndefined();
+    expect(observations[0]?.suspendedMs).toBeGreaterThan(590_000);
+    expect(observations[0]?.durationMs).toBeLessThan(5000); // the sleep is not part of the duration
+  });
+
+  it('an HTTP probe still times out in awake time', async () => {
+    const handle = await start();
+    const { clock, sleep } = sleepClock();
+    setTimeout(() => sleep(600_000), 100);
+    const { observations } = await runProbes(handle, [get('/slow', { timeoutMs: 800 })], handle.appRoot, { recipe, clock });
+    expect(observations[0]).toMatchObject({ error: 'timeout' });
+    expect(observations[0]?.durationMs).toBeGreaterThanOrEqual(700);
+    expect(observations[0]?.suspendedMs).toBeGreaterThan(590_000);
+  });
+
+  it('a CLI probe that spans a sleep longer than its timeout is not killed early, and records the sleep', async () => {
+    const handle = await start();
+    const { clock, sleep } = sleepClock();
+    setTimeout(() => sleep(600_000), 200);
+    const { observations } = await runProbes(handle, [cli('sleepy', [], { timeoutMs: 5000 })], handle.appRoot, { recipe, clock });
+    expect(observations[0]).toMatchObject({ exitCode: 0, stdout: 'done\n' });
+    expect(observations[0]?.error).toBeUndefined();
+    expect(observations[0]?.suspendedMs).toBeGreaterThan(590_000);
+  });
+
+  it('a CLI probe still times out in awake time', async () => {
+    const handle = await start();
+    const { clock, sleep } = sleepClock();
+    setTimeout(() => sleep(600_000), 100);
+    const { observations } = await runProbes(handle, [cli('hang', [], { timeoutMs: 800 })], handle.appRoot, { recipe, clock });
+    expect(observations[0]).toMatchObject({ error: 'timeout', kind: 'cli' });
+    expect(observations[0]?.durationMs).toBeGreaterThanOrEqual(700);
+    expect(observations[0]?.suspendedMs).toBeGreaterThan(590_000);
+  });
+});
 
 describe('runProbes', () => {
   it('captures status, headers, JSON, a manual redirect, a body sent with the probe, and timeouts', async () => {

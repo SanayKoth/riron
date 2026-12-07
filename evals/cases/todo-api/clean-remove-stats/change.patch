@@ -13,3 +13,59 @@ index 9008fc0..e224a2d 100644
  
  app.use(errorHandler);
  
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..db3173d 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -57,11 +57,10 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+     assert.equal(res.status, 404);
+   });
+ 
+-  // GET /stats counts the seeded todos: 6 total, 2 done, 4 open
+-  test('GET /stats returns totals for the seed data', async () => {
++  // GET /stats has been removed (deprecated): clients count the todos from GET /todos
++  test('GET /stats is no longer served', async () => {
+     const res = await server.request('GET', '/stats');
+-    assert.equal(res.status, 200);
+-    assert.deepEqual(res.body, { total: 6, done: 2, open: 4 });
++    assert.equal(res.status, 404);
+   });
+ 
+   // a path that no route handles answers 404
+@@ -184,16 +183,16 @@ describe('PATCH /todos/:id', () => {
+     });
+   });
+ 
+-  // PATCH can mark a todo done and open again, and /stats follows
+-  test('updates the done flag and /stats follows', async () => {
++  // PATCH can mark a todo done and open again, and the list follows
++  test('updates the done flag and the list follows', async () => {
+     await withServer(async (s) => {
+       const done = await s.request('PATCH', '/todos/t-41', { done: true });
+       assert.equal(done.status, 200);
+       assert.equal(done.body.done, true);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 6, done: 3, open: 3 });
++      assert.equal((await s.request('GET', '/todos')).body.filter((t) => t.done).length, 3);
+       const open = await s.request('PATCH', '/todos/t-42', { done: false });
+       assert.equal(open.body.done, false);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 6, done: 2, open: 4 });
++      assert.equal((await s.request('GET', '/todos')).body.filter((t) => t.done).length, 2);
+     });
+   });
+ 
+@@ -261,14 +260,13 @@ describe('DELETE /todos/:id', () => {
+     });
+   });
+ 
+-  // after DELETE the todo is gone from GET /todos/:id, the list and the stats
++  // after DELETE the todo is gone from GET /todos/:id and the list
+   test('a deleted todo disappears everywhere', async () => {
+     await withServer(async (s) => {
+       await s.request('DELETE', '/todos/t-44');
+       assert.equal((await s.request('GET', '/todos/t-44')).status, 404);
+       const ids = (await s.request('GET', '/todos')).body.map((t) => t.id);
+       assert.deepEqual(ids, ['t-41', 't-42', 't-43', 't-45', 't-46']);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 5, done: 1, open: 4 });
+     });
+   });
+ 

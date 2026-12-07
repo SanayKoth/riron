@@ -16,6 +16,11 @@
       },
       {
         "kind": "new-version-fails-to-start"
+      },
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the app's own strict test suite covers this behaviour"
       }
     ],
     "alsoValid": "any"

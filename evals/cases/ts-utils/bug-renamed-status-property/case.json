@@ -1,0 +1,35 @@
+{
+  "id": "ts-utils/bug-renamed-status-property",
+  "app": "ts-utils",
+  "type": "bug",
+  "description": "The /chunk handler returns { code, body } instead of { status, body } (a half-finished rename). TypeScript reports the mismatch in build and typecheck; no test covers the server, and at run time the response has no status.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "typecheck",
+        "note": "TS2322 in src/server.ts"
+      },
+      {
+        "kind": "check-regression",
+        "check": "build"
+      },
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/chunk"
+        },
+        "note": "the response has no valid status"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "crash",
+    "layer": "route",
+    "probeType": "generated-http"
+  }
+}

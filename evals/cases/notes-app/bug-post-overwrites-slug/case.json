@@ -23,6 +23,11 @@
           "path": "/notes/:slug"
         },
         "note": "the overwritten note's content changed"
+      },
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the app's own strict test suite covers this behaviour"
       }
     ]
   },

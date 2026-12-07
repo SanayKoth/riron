@@ -14,7 +14,8 @@ import { cloneTree } from '../run/workspace.js';
 import { DepsInstallError, EVALS_DIR, ensureDeps } from './deps.js';
 import { score as scoreResults } from './score.js';
 import type { Score } from './score.js';
-import type { CaseRun, CorpusApp, LoadedCase, LoadedCorpus, RunFinding, RunProbeInfo, RunResults, RunVerdict } from './types.js';
+import type { CaseRun, CorpusApp, LoadedCase, LoadedCorpus, ProbeShadow, RunChecks, RunFinding, RunProbeInfo, RunResults, RunVerdict } from './types.js';
+import type { Report } from '../probe/report.js';
 
 export const RESULTS_FILE = 'results.json';
 export const SCORE_FILE = 'score.json';
@@ -44,6 +45,8 @@ export interface RunCorpusOptions {
   now?: Date;
   /** A folder inside the engine package, used to find the engine commit and dirty state. Default: this module's folder. */
   engineDir?: string;
+  /** Run the fast checks (Task 7). Default true; `false` is `--no-checks`: only the probe stage, as in v0. */
+  checks?: boolean;
 }
 
 export interface RunCorpusResult {
@@ -129,13 +132,36 @@ async function prepareProject(appSource: string, nodeModules: string, projectRoo
   await runGit([...GIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', 'base'], { cwd: projectRoot });
 }
 
+/** The per-case record of the fast checks, from the report's `checks` section. */
+export function checksRecord(report: Pick<Report, 'checks' | 'probesSkipped'>): RunChecks | undefined {
+  const section = report.checks;
+  if (section === undefined) return undefined;
+  const signals = [...new Set(section.checks.flatMap((entry) => entry.signals.map((signal) => signal.kind)))];
+  return {
+    status: section.status,
+    ...(section.reason === undefined ? {} : { reason: section.reason }),
+    latencyMs: section.timing.latencyMs ?? section.timing.totalMs,
+    cache: { hits: section.cache.hits, needed: section.cache.needed },
+    perCheck: section.checks.map((entry) => ({
+      id: entry.id,
+      verdict: entry.verdict,
+      referenceMs: entry.reference?.cached === true ? 0 : (entry.reference?.durationMs ?? 0),
+      nextMs: entry.next?.durationMs ?? 0,
+      referenceCached: entry.reference?.cached === true,
+      ...(entry.relatedTests === undefined ? {} : { relatedTests: entry.relatedTests }),
+    })),
+    signals,
+    ...(report.probesSkipped === undefined ? {} : { probesSkipped: report.probesSkipped }),
+  };
+}
+
 async function runOne(
   testCase: LoadedCase,
   repeat: number,
   app: CorpusApp,
   appSource: string,
   nodeModules: string,
-  options: { tmpRoot: string; signal?: AbortSignal },
+  options: { tmpRoot: string; checks: boolean; checkCacheDir: string; signal?: AbortSignal },
 ): Promise<CaseRun> {
   const began = performance.now();
   const errors: string[] = [];
@@ -156,6 +182,8 @@ async function runOne(
       home,
       projectRoot,
       recipe: app.recipe,
+      checks: options.checks,
+      checkOptions: { cacheDir: options.checkCacheDir },
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     diffMs = performance.now() - diffStart;
@@ -163,10 +191,33 @@ async function runOne(
     const report = result.report;
     const findings: RunFinding[] = report.findings.map((finding) => ({
       kind: finding.kind,
+      ...(Array.isArray(finding.evidence.checks) ? { checks: (finding.evidence.checks as unknown[]).map(String) } : {}),
+      ...(Array.isArray(finding.evidence.items) ? { items: (finding.evidence.items as unknown[]).map(String) } : {}),
       ...(finding.probeId === undefined ? {} : { probeId: finding.probeId }),
       ...(finding.probe === undefined ? {} : { probe: probeInfo(finding.probe, report.bindings) }),
       summary: finding.summary,
     }));
+    // The fast checks skip the probe stage when they find a regression. To say which stage catches a bug,
+    // run the probe stage alone on the same change (eval only; the result is recorded, never scored as the run).
+    let probeShadow: ProbeShadow | undefined;
+    if (options.checks && report.probesSkipped === 'fast-check failure') {
+      const shadow = await diffProject({
+        home,
+        projectRoot,
+        recipe: app.recipe,
+        checks: false,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
+      probeShadow = {
+        status: shadow.report.status,
+        findings: shadow.report.findings.map((finding) => ({
+          kind: finding.kind,
+          ...(finding.probeId === undefined ? {} : { probeId: finding.probeId }),
+          ...(finding.probe === undefined ? {} : { probe: probeInfo(finding.probe, shadow.report.bindings) }),
+          summary: finding.summary,
+        })),
+      };
+    }
     const verdicts: RunVerdict[] = report.results.map((entry) => ({
       probeId: entry.probeId,
       probe: probeInfo(entry.probe, report.bindings),
@@ -181,6 +232,8 @@ async function runOne(
       findings,
       verdicts,
       timing: { totalMs: round(performance.now() - began), setupMs: round(setupMs), diffMs: round(diffMs), engineMs: report.timing.totalMs },
+      ...(checksRecord(report) === undefined ? {} : { checks: checksRecord(report) as RunChecks }),
+      ...(probeShadow === undefined ? {} : { probeShadow }),
       errors,
     };
   } catch (error) {
@@ -225,22 +278,34 @@ export async function runCorpus(options: RunCorpusOptions): Promise<RunCorpusRes
     options.onProgress?.({ kind: 'deps', app: name, cached: ensured.cached });
   }
 
+  // The reference's check results are cached per tree. Every case copy lives in a new temp folder,
+  // which would be a new project each time; one cache folder per app stands for "the same project
+  // across turns", where the reference (the committed base app) does not change.
+  const checks = options.checks !== false;
+  const checkCacheRoot = await mkdtemp(join(tmpRoot, 'riron-eval-checks-'));
+
   const total = cases.length * repeat;
   const runs: CaseRun[] = [];
   let index = 0;
-  for (const testCase of cases) {
-    const app = options.corpus.apps.find((entry) => entry.name === testCase.app) as CorpusApp;
-    for (let n = 1; n <= repeat; n += 1) {
-      if (options.signal?.aborted === true) throw new Error('interrupted');
-      index += 1;
-      options.onProgress?.({ kind: 'start', index, total, caseId: testCase.id, repeat: n });
-      const run = await runOne(testCase, n, app, join(options.corpus.rootDir, app.dir), deps.get(testCase.app) as string, {
-        tmpRoot,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      });
-      runs.push(run);
-      options.onProgress?.({ kind: 'done', index, total, run });
+  try {
+    for (const testCase of cases) {
+      const app = options.corpus.apps.find((entry) => entry.name === testCase.app) as CorpusApp;
+      for (let n = 1; n <= repeat; n += 1) {
+        if (options.signal?.aborted === true) throw new Error('interrupted');
+        index += 1;
+        options.onProgress?.({ kind: 'start', index, total, caseId: testCase.id, repeat: n });
+        const run = await runOne(testCase, n, app, join(options.corpus.rootDir, app.dir), deps.get(testCase.app) as string, {
+          tmpRoot,
+          checks,
+          checkCacheDir: join(checkCacheRoot, app.name),
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
+        runs.push(run);
+        options.onProgress?.({ kind: 'done', index, total, run });
+      }
     }
+  } finally {
+    await rm(checkCacheRoot, { recursive: true, force: true });
   }
 
   const results: RunResults = {
@@ -252,6 +317,7 @@ export async function runCorpus(options: RunCorpusOptions): Promise<RunCorpusRes
       ...(options.app === undefined ? {} : { app: options.app }),
       ...(options.caseId === undefined ? {} : { case: options.caseId }),
       repeat,
+      checks,
     },
     runs,
   };

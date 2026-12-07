@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadCorpus } from '../../src/eval/corpus.js';
-import { SelectionError, engineInfo, runCorpus, selectCases, sentPathOf } from '../../src/eval/runner.js';
+import { SelectionError, checksRecord, engineInfo, runCorpus, selectCases, sentPathOf } from '../../src/eval/runner.js';
 import type { RunResults } from '../../src/eval/types.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
 
@@ -107,6 +107,24 @@ describe('runCorpus on the fixture corpus', () => {
   }, 120_000);
 });
 
+describe('fast checks in runCorpus', () => {
+  it('records the checks of every case by default (all absent in the fixture app) and nothing with checks off', async () => {
+    const corpus = loadCorpus(fixtureDir);
+    const tmpRoot = makeTempDir('riron-evaltmp-');
+    const on = await runCorpus({ corpus, home: makeTempDir('riron-evalhome-'), tmpRoot, caseId: 'mini/bug-throws' });
+    expect(on.results.options.checks).toBe(true);
+    expect(on.results.runs[0]?.checks).toMatchObject({ status: 'ran', cache: { hits: 0, needed: 0 }, signals: [] });
+    expect(on.results.runs[0]?.checks?.perCheck.map((check) => check.verdict)).toEqual(['absent', 'absent', 'absent', 'absent']);
+    expect(on.score.checks?.runs).toBe(1);
+    const off = await runCorpus({ corpus, home: makeTempDir('riron-evalhome-'), tmpRoot, caseId: 'mini/bug-throws', checks: false });
+    expect(off.results.options.checks).toBe(false);
+    expect(off.results.runs[0]?.checks).toBeUndefined();
+    expect(off.score.checks).toBeUndefined();
+    expect(off.results.runs[0]?.findings).toHaveLength(1); // the probe stage is as in v0
+    expect(readdirSync(tmpRoot)).toEqual([]); // the shared check cache folder is removed too
+  }, 120_000);
+});
+
 describe('selection and helpers', () => {
   const corpus = loadCorpus(fixtureDir);
   it('selects by app and case id and rejects unknown names', () => {
@@ -170,4 +188,35 @@ describe('engine dirty check', () => {
     });
     expect(results.engineCommit).toMatch(/^[0-9a-f]{40}\+uncommitted-changes$/);
   }, 120_000);
+});
+
+describe('the fast-check record of a case run', () => {
+  it('is built from the report: latency, cache, per-check times and the signals', () => {
+    const record = checksRecord({
+      probesSkipped: 'fast-check failure',
+      checks: {
+        status: 'ran',
+        checks: [
+          { id: 'build', verdict: 'same-pass', detail: '', newItems: [], sameFailCount: 0, notes: [], signals: [], reference: { durationMs: 900, peakRssMb: 1, endReason: 'exited', exitCode: 0, cached: true }, next: { durationMs: 800, peakRssMb: 1, endReason: 'exited', exitCode: 0, cached: false } },
+          { id: 'test', verdict: 'new-failure', detail: '', newItems: [], sameFailCount: 0, notes: [], relatedTests: 4, signals: [{ kind: 'test-script-changed', checkId: 'test', message: 'x' }], reference: { durationMs: 3000, peakRssMb: 1, endReason: 'exited', exitCode: 0, cached: false }, next: { durationMs: 700, peakRssMb: 1, endReason: 'exited', exitCode: 1, cached: false } },
+        ],
+        changed: { added: 0, modified: 1, deleted: 0, files: ['a'] },
+        cache: { hits: 1, needed: 2, ratePercent: 50 },
+        timing: { totalMs: 5000, referenceMs: 3000, nextMs: 1500, latencyMs: 6100 },
+        warnings: [],
+      },
+    });
+    expect(record).toEqual({
+      status: 'ran',
+      latencyMs: 6100,
+      cache: { hits: 1, needed: 2 },
+      perCheck: [
+        { id: 'build', verdict: 'same-pass', referenceMs: 0, nextMs: 800, referenceCached: true },
+        { id: 'test', verdict: 'new-failure', referenceMs: 3000, nextMs: 700, referenceCached: false, relatedTests: 4 },
+      ],
+      signals: ['test-script-changed'],
+      probesSkipped: 'fast-check failure',
+    });
+    expect(checksRecord({})).toBeUndefined();
+  });
 });

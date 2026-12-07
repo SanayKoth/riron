@@ -11,3 +11,45 @@ index adc9e25..024bebb 100644
  });
  
  app.post('/notes', async (request, reply) => {
+diff --git a/test/routes.test.js b/test/routes.test.js
+index fcf6159..d131e6d 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -46,11 +46,23 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+     }
+   });
+ 
+-  // GET /notes/:slug returns the complete note, including body and meta
++  // GET /notes/:slug returns the complete note, including body and meta, plus a servedAt timestamp
+   test('GET /notes/:slug returns the full note', async () => {
+     const res = await server.request('GET', '/notes/grocery-list');
+     assert.equal(res.status, 200);
+-    assert.deepEqual(res.body, readSeed()[1]);
++    const { servedAt, ...note } = res.body;
++    assert.deepEqual(note, readSeed()[1]);
++    assert.equal(typeof servedAt, 'string');
++  });
++
++  // GET /notes/:slug adds servedAt, the ISO time at which the note was served, so it differs from the stored note only by that field
++  test('GET /notes/:slug carries a servedAt ISO timestamp', async () => {
++    const before = Date.now();
++    const res = await server.request('GET', '/notes/grocery-list');
++    const after = Date.now();
++    assert.equal(new Date(res.body.servedAt).toISOString(), res.body.servedAt);
++    const at = Date.parse(res.body.servedAt);
++    assert.ok(at >= before - 1000 && at <= after + 1000, `servedAt ${res.body.servedAt} is not close to now`);
+   });
+ 
+   // GET /notes/:slug answers 404 {"error":"note not found"} for an unknown slug
+@@ -207,7 +219,10 @@ describe('POST /notes', () => {
+   test('the created note appears in the other routes', async () => {
+     await withServer(async (s) => {
+       const created = (await s.request('POST', '/notes', { title: 'Fresh idea', body: 'zebra stripes', tags: ['zoo'] })).body;
+-      assert.deepEqual((await s.request('GET', '/notes/fresh-idea')).body, created);
++      const fetched = (await s.request('GET', '/notes/fresh-idea')).body;
++      const { servedAt, ...stored } = fetched;
++      assert.equal(typeof servedAt, 'string');
++      assert.deepEqual(stored, created);
+       const list = (await s.request('GET', '/notes')).body;
+       assert.equal(list.length, 7);
+       assert.equal(list[0].slug, 'fresh-idea');

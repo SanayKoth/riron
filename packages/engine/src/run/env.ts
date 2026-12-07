@@ -19,6 +19,7 @@ const PROTECTED_KEYS = new Set([
   'HOST',
   'NODE_OPTIONS',
   'NODE_ENV',
+  'NO_COLOR',
 ]);
 const KEY_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/;
 
@@ -46,13 +47,21 @@ export interface BuildRunEnvOptions {
   appRoot: string;
 }
 
-/**
- * Builds the environment of the app from scratch: nothing from `base` except PATH. HOME and
- * TMPDIR point into the run folder (created here), and secrets are replaced by fakes.
- */
-export function buildRunEnv(options: BuildRunEnvOptions): Record<string, string> {
-  const { base, runDir, port, appRoot } = options;
-  const recipe = resolveRecipe(options.recipe);
+interface CoreEnvOptions {
+  base: NodeJS.ProcessEnv;
+  runDir: string;
+  appRoot: string;
+  memoryLimitMb: number;
+  /** Keys that a fake from .env.example must not set (besides the protected ones). */
+  reservedKeys: readonly string[];
+  /** Applied after the fakes. */
+  env: Record<string, string>;
+  extra?: Record<string, string>;
+}
+
+/** The allowlisted environment shared by apps and one-shot commands. HOME and TMPDIR are created. */
+function buildCoreEnv(options: CoreEnvOptions): Record<string, string> {
+  const { base, runDir, appRoot } = options;
   const home = join(runDir, 'home');
   const tmp = join(runDir, 'tmp');
   mkdirSync(home, { recursive: true });
@@ -71,13 +80,57 @@ export function buildRunEnv(options: BuildRunEnvOptions): Record<string, string>
     NO_UPDATE_NOTIFIER: '1',
     NEXT_TELEMETRY_DISABLED: '1',
     HOST: '127.0.0.1',
-    NODE_OPTIONS: `--max-old-space-size=${recipe.memoryLimitMb}`,
+    NODE_OPTIONS: `--max-old-space-size=${options.memoryLimitMb}`,
+    ...options.extra,
   });
   for (const key of readEnvExampleKeys(appRoot)) {
-    if (PROTECTED_KEYS.has(key) || key === recipe.portEnv) continue;
+    if (PROTECTED_KEYS.has(key) || options.reservedKeys.includes(key)) continue;
     env[key] = `riron-fake-${key.toLowerCase()}`;
   }
-  Object.assign(env, recipe.env);
+  Object.assign(env, options.env);
+  return env;
+}
+
+/**
+ * Builds the environment of the app from scratch: nothing from `base` except PATH. HOME and
+ * TMPDIR point into the run folder (created here), and secrets are replaced by fakes.
+ */
+export function buildRunEnv(options: BuildRunEnvOptions): Record<string, string> {
+  const { base, runDir, port, appRoot } = options;
+  const recipe = resolveRecipe(options.recipe);
+  const env = buildCoreEnv({
+    base,
+    runDir,
+    appRoot,
+    memoryLimitMb: recipe.memoryLimitMb,
+    reservedKeys: [recipe.portEnv],
+    env: recipe.env,
+  });
   env[recipe.portEnv] = String(port);
   return env;
+}
+
+export interface BuildCommandEnvOptions {
+  base: NodeJS.ProcessEnv;
+  runDir: string;
+  appRoot: string;
+  memoryLimitMb: number;
+  /** Extra values, applied last (for example the arguments a check needs). */
+  env?: Record<string, string>;
+}
+
+/**
+ * The environment of a one-shot command (a fast check): the same allowlist as the app's, with
+ * `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`, and no port. `.env` files are never read.
+ */
+export function buildCommandEnv(options: BuildCommandEnvOptions): Record<string, string> {
+  return buildCoreEnv({
+    base: options.base,
+    runDir: options.runDir,
+    appRoot: options.appRoot,
+    memoryLimitMb: options.memoryLimitMb,
+    reservedKeys: [],
+    env: options.env ?? {},
+    extra: { NO_COLOR: '1' },
+  });
 }

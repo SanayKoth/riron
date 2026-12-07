@@ -9,3 +9,8 @@ export { pickFreePort, startApp } from './harness.js';
 export type { AppHandle, EndInfo, EndReason, StartAppOptions, StartResult, StartStatus } from './harness.js';
 export { reapStaleRuns } from './reaper.js';
 export type { ReapResult, RunRecord } from './reaper.js';
+export { runCommand, signalOfExitCode } from './command.js';
+export type { CommandEndReason, CommandResult, RunCommandOptions } from './command.js';
+export { buildCommandEnv } from './env.js';
+export { CHECK_TIMEOUT_NAMES, DEFAULT_CHECK_TIMEOUTS_MS, MAX_CHECK_TIMEOUT_MS, detectPackageManager } from './recipe.js';
+export type { CheckTimeoutName, CheckTimeouts, PackageManager } from './recipe.js';

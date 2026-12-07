@@ -11,7 +11,7 @@ import { ensureHome, resolveHomeDir } from '../home/index.js';
 
 const USAGE = [
   'Usage (from packages/engine):',
-  '  pnpm run eval [--app <name>] [--case <id>] [--repeat N] [--json]',
+  '  pnpm run eval [--app <name>] [--case <id>] [--repeat N] [--no-checks] [--json]',
   '  pnpm run eval:score <results.json> [--json]',
   '  pnpm run eval:pin <result-folder-name> [--remove]',
 ].join('\n');
@@ -57,7 +57,7 @@ async function pinCommand(name: string | undefined, remove: boolean): Promise<nu
 }
 
 async function runCommand(
-  values: { app?: string; case?: string; repeat?: string },
+  values: { app?: string; case?: string; repeat?: string; 'no-checks'?: boolean },
   json: boolean,
 ): Promise<number> {
   let repeat = 1;
@@ -85,6 +85,7 @@ async function runCommand(
     corpus,
     home,
     repeat,
+    checks: values['no-checks'] !== true,
     signal: abort.signal,
     ...(values.app === undefined ? {} : { app: values.app }),
     ...(values.case === undefined ? {} : { caseId: values.case }),
@@ -124,6 +125,7 @@ async function main(): Promise<number> {
         app: { type: 'string' },
         case: { type: 'string' },
         repeat: { type: 'string' },
+        'no-checks': { type: 'boolean' },
         json: { type: 'boolean' },
         remove: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
@@ -142,14 +144,14 @@ async function main(): Promise<number> {
   const base = process.env.INIT_CWD ?? process.cwd(); // pnpm runs scripts from the package folder
   try {
     if (positionals[0] === 'pin') {
-      if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined || json) {
+      if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined || values['no-checks'] === true || json) {
         throw new UsageError('eval:pin takes only a result folder name and --remove');
       }
       return await pinCommand(positionals[1], values.remove === true);
     }
     if (values.remove === true) throw new UsageError('--remove only goes with eval:pin');
     if (positionals[0] === 'score') {
-      if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined) {
+      if (positionals.length > 2 || values.app !== undefined || values.case !== undefined || values.repeat !== undefined || values['no-checks'] === true) {
         throw new UsageError('eval:score takes only a results.json and --json');
       }
       return scoreCommand(positionals[1], json, base);

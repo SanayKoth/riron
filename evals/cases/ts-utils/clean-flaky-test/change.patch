@@ -1,0 +1,18 @@
+diff --git a/test/flaky.test.ts b/test/flaky.test.ts
+new file mode 100644
+index 0000000..cbe9ea6
+--- /dev/null
++++ b/test/flaky.test.ts
+@@ -0,0 +1,12 @@
++import { existsSync, writeFileSync } from 'node:fs';
++import { expect, it } from 'vitest';
++
++// Fails the first time it runs in a copy of the project and passes when it is run again there.
++it('creates its marker file before it passes', () => {
++  const marker = '.flaky-marker';
++  if (!existsSync(marker)) {
++    writeFileSync(marker, 'seen\n');
++    throw new Error('first run in this copy');
++  }
++  expect(existsSync(marker)).toBe(true);
++});

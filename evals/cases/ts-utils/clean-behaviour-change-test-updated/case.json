@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-behaviour-change-test-updated",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "truncate() now ends with three dots instead of an ellipsis character, and the test is updated in the same change.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

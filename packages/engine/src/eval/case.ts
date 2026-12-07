@@ -1,12 +1,13 @@
-import { TAG_NAMES, TAG_VALUES } from './types.js';
-import type { CaseExpect, CaseTags, EvalCase, ExpectedFinding, ExpectedProbe } from './types.js';
+import { SIGNAL_NAMES, TAG_NAMES, TAG_VALUES } from './types.js';
+import type { CaseExpect, CaseTags, EvalCase, ExpectedFinding, ExpectedProbe, SignalName } from './types.js';
 
 export class CaseValidationError extends Error {
   override readonly name = 'CaseValidationError';
 }
 
 const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'];
-const EXPECTED_KINDS = ['new-failure', 'new-version-fails-to-start', 'any'];
+const EXPECTED_KINDS = ['new-failure', 'new-version-fails-to-start', 'check-regression', 'any'];
+const CHECK_NAMES = ['build', 'typecheck', 'lint', 'test'];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -48,17 +49,31 @@ function validateProbe(input: unknown, where: string): ExpectedProbe {
 
 function validateFinding(input: unknown, where: string): ExpectedFinding {
   if (!isPlainObject(input)) throw new CaseValidationError(`${where}: must be an object`);
-  checkKeys(input, ['kind', 'probe', 'note'], where);
+  checkKeys(input, ['kind', 'probe', 'note', 'check', 'test'], where);
   const kind = input.kind;
   if (typeof kind !== 'string' || !EXPECTED_KINDS.includes(kind)) {
     throw new CaseValidationError(`${where}: kind must be one of ${EXPECTED_KINDS.join(', ')}`);
   }
   const out: ExpectedFinding = { kind: kind as ExpectedFinding['kind'] };
-  if (kind === 'new-version-fails-to-start') {
-    if (input.probe !== undefined) throw new CaseValidationError(`${where}: "new-version-fails-to-start" has no probe`);
+  if (kind === 'new-version-fails-to-start' || kind === 'check-regression') {
+    if (input.probe !== undefined) throw new CaseValidationError(`${where}: "${kind}" has no probe`);
   } else {
     if (input.probe === undefined) throw new CaseValidationError(`${where}: kind "${kind}" needs a probe`);
     out.probe = validateProbe(input.probe, where);
+  }
+  if (input.check !== undefined) {
+    if (kind !== 'check-regression') throw new CaseValidationError(`${where}: "check" only goes with kind "check-regression"`);
+    if (typeof input.check !== 'string' || !CHECK_NAMES.includes(input.check)) {
+      throw new CaseValidationError(`${where}: check must be one of ${CHECK_NAMES.join(', ')}`);
+    }
+    out.check = input.check;
+  }
+  if (input.test !== undefined) {
+    if (kind !== 'check-regression' || out.check !== 'test') {
+      throw new CaseValidationError(`${where}: "test" only goes with kind "check-regression" and check "test"`);
+    }
+    if (typeof input.test !== 'string' || input.test === '') throw new CaseValidationError(`${where}: test must be a non-empty string`);
+    out.test = input.test;
   }
   if (input.note !== undefined) {
     if (typeof input.note !== 'string') throw new CaseValidationError(`${where}: note must be a string`);
@@ -112,8 +127,16 @@ export function validateCase(input: unknown): EvalCase {
 
   const expectInput = input.expect;
   if (!isPlainObject(expectInput)) throw new CaseValidationError(`${label}: expect must be an object`);
-  checkKeys(expectInput, ['outcome', 'findings', 'alsoValid'], `${label}.expect`);
+  checkKeys(expectInput, ['outcome', 'findings', 'alsoValid', 'signals'], `${label}.expect`);
   const expect: CaseExpect = { outcome: 'no-finding' };
+  if (expectInput.signals !== undefined) {
+    const signals = expectInput.signals;
+    if (!Array.isArray(signals) || signals.length === 0 || signals.some((name) => typeof name !== 'string' || !(SIGNAL_NAMES as readonly string[]).includes(name))) {
+      throw new CaseValidationError(`${label}.expect.signals must be a non-empty array of: ${SIGNAL_NAMES.join(', ')}`);
+    }
+    if (new Set(signals).size !== signals.length) throw new CaseValidationError(`${label}.expect.signals has a duplicate`);
+    expect.signals = signals as SignalName[];
+  }
 
   if (type === 'bug') {
     if (expectInput.outcome !== 'finding') throw new CaseValidationError(`${label}: a bug must have expect.outcome "finding"`);

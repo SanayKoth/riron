@@ -23,6 +23,11 @@
           "path": "/todos/:id"
         },
         "note": "a delete of an early todo removes the later ones too"
+      },
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the app's own strict test suite covers this behaviour"
       }
     ]
   },

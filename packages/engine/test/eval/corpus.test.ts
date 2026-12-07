@@ -1,7 +1,8 @@
-import { cpSync, readFileSync } from 'node:fs';
+import { cpSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BASELINE_FOLDER, defaultCorpusDir, isInsideApp, loadCorpus, patchPaths, validateCorpusFile } from '../../src/eval/corpus.js';
+import { SIGNAL_NAMES } from '../../src/eval/types.js';
 import { runGit } from '../../src/git/run.js';
 import { makeTempDir } from '../helpers/git.js';
 
@@ -14,9 +15,9 @@ function appCopy(appDir: string): string {
 }
 
 describe('the real corpus (evals/)', () => {
-  it('has the version and both apps, with valid recipes', () => {
-    expect(corpus.version).toBe('v0');
-    expect(corpus.apps.map((app) => app.name)).toEqual(['todo-api', 'notes-app']);
+  it('has the version and all three apps, with valid recipes', () => {
+    expect(corpus.version).toBe('v1');
+    expect(corpus.apps.map((app) => app.name)).toEqual(['todo-api', 'notes-app', 'ts-utils']);
     expect(() => validateCorpusFile(JSON.parse(readFileSync(join(corpus.rootDir, 'corpus.json'), 'utf8')))).not.toThrow();
   });
 
@@ -43,6 +44,61 @@ describe('the real corpus (evals/)', () => {
     expect(cases.filter((testCase) => testCase.type === 'clean' && !testCase.id.endsWith(`/${BASELINE_FOLDER}`))).toHaveLength(10);
     expect(cases.filter((testCase) => testCase.id === `${app}/${BASELINE_FOLDER}`)).toHaveLength(1);
     expect(cases).toHaveLength(21);
+  });
+
+  it('ts-utils has 7 bugs, 7 clean changes and clean-baseline', () => {
+    const cases = corpus.cases.filter((testCase) => testCase.app === 'ts-utils');
+    expect(cases.filter((testCase) => testCase.type === 'bug')).toHaveLength(7);
+    expect(cases.filter((testCase) => testCase.type === 'clean' && !testCase.id.endsWith(`/${BASELINE_FOLDER}`))).toHaveLength(7);
+    expect(cases.filter((testCase) => testCase.id === `ts-utils/${BASELINE_FOLDER}`)).toHaveLength(1);
+  });
+
+  it('expected signals are known signal names, and the weakening cases expect theirs', () => {
+    const byId = new Map(corpus.cases.map((testCase) => [testCase.id, testCase]));
+    expect(byId.get('ts-utils/bug-test-script-skips-failing-test')?.expect.signals).toEqual(['test-script-changed']);
+    expect(byId.get('ts-utils/bug-weakened-test')?.expect.signals).toEqual(['newly-skipped']);
+    for (const testCase of corpus.cases) for (const name of testCase.expect.signals ?? []) expect(SIGNAL_NAMES, testCase.id).toContain(name);
+  });
+
+  it('every v0 bug case lists a check-regression entry for the test check; every check entry names a known check', () => {
+    for (const testCase of corpus.cases) {
+      const entries = (testCase.expect.findings ?? []).filter((entry) => entry.kind === 'check-regression');
+      for (const entry of entries) expect(['build', 'typecheck', 'lint', 'test'], testCase.id).toContain(entry.check);
+      if (testCase.type === 'bug' && testCase.app !== 'ts-utils') {
+        expect(entries.some((entry) => entry.check === 'test'), testCase.id).toBe(true);
+      }
+    }
+  });
+
+  it('ts-utils entries that name a test name one that exists in the base app or in the app with the patch applied', async () => {
+    const titles = (dir: string): Set<string> => {
+      const names = new Set<string>();
+      for (const file of readdirSync(join(dir, 'test')).filter((name) => name.endsWith('.test.ts'))) {
+        let describeTitle = '';
+        for (const line of readFileSync(join(dir, 'test', file), 'utf8').split('\n')) {
+          const group = /^describe\('(.+)', \(\) => \{$/.exec(line);
+          if (group !== null) describeTitle = group[1] as string;
+          const single = /^\s+it(?:\.skip)?\('(.+)', \(\) => /.exec(line);
+          if (single !== null) names.add(`${describeTitle} ${single[1] as string}`.trim());
+        }
+      }
+      return names;
+    };
+    const appDir = join(corpus.rootDir, 'apps', 'ts-utils');
+    const base = titles(appDir);
+    expect(base.has('median averages the two middle values of an even-length list')).toBe(true);
+    let named = 0;
+    for (const testCase of corpus.cases.filter((entry) => entry.app === 'ts-utils')) {
+      const wanted = (testCase.expect.findings ?? []).flatMap((entry) => (entry.test === undefined ? [] : [entry.test]));
+      if (wanted.length === 0) continue;
+      const patched = appCopy(appDir);
+      if (testCase.patchPath !== null) await runGit(['apply', testCase.patchPath], { cwd: patched });
+      for (const name of wanted) {
+        named += 1;
+        expect(base.has(name) || titles(patched).has(name), `${testCase.id}: ${name}`).toBe(true);
+      }
+    }
+    expect(named).toBeGreaterThanOrEqual(4);
   });
 
   it('bugs have all four tags and a finding; clean cases have neither', () => {
@@ -72,7 +128,7 @@ describe('the real corpus (evals/)', () => {
     }
   });
 
-  it('no patch touches the lockfile, files outside the app, or dependency fields; only clean-version-bump touches package.json', async () => {
+  it('no patch touches the lockfile, files outside the app, or dependency fields; only clean-version-bump (version) and the test-script case (scripts) touch package.json', async () => {
     for (const testCase of corpus.cases) {
       if (testCase.patchPath === null) continue;
       const patch = readFileSync(testCase.patchPath, 'utf8');
@@ -84,7 +140,8 @@ describe('the real corpus (evals/)', () => {
         expect(path, testCase.id).not.toMatch(/(^|\/)(node_modules|\.git)(\/|$)/);
       }
       const touchesPackageJson = paths.includes('package.json');
-      expect(touchesPackageJson, testCase.id).toBe(testCase.id === 'notes-app/clean-version-bump');
+      const mayTouch = testCase.id === 'notes-app/clean-version-bump' || testCase.id === 'ts-utils/bug-test-script-skips-failing-test';
+      expect(touchesPackageJson, testCase.id).toBe(mayTouch);
       if (touchesPackageJson) {
         const app = corpus.apps.find((entry) => entry.name === testCase.app);
         const appDir = join(corpus.rootDir, app?.dir ?? '');
@@ -92,18 +149,34 @@ describe('the real corpus (evals/)', () => {
         await runGit(['apply', testCase.patchPath], { cwd: dir });
         const before = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as Record<string, unknown>;
         const after = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>;
-        expect(after.version).toBe('1.1.0');
-        expect({ ...after, version: before.version }).toEqual(before); // only the version field changed
+        if (testCase.id === 'notes-app/clean-version-bump') {
+          expect(after.version).toBe('1.1.0');
+          expect({ ...after, version: before.version }).toEqual(before); // only the version field changed
+        } else {
+          expect({ ...after, scripts: before.scripts }).toEqual(before); // only the scripts changed
+          expect(after.scripts).not.toEqual(before.scripts);
+        }
       }
     }
   });
 
   it('each app pins exact dependency versions and has a lockfile', () => {
     for (const app of corpus.apps) {
-      const pkg = JSON.parse(readFileSync(join(corpus.rootDir, app.dir, 'package.json'), 'utf8')) as { dependencies: Record<string, string>; devDependencies?: unknown };
-      expect(Object.keys(pkg.dependencies)).toHaveLength(1);
-      for (const version of Object.values(pkg.dependencies)) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
-      expect(pkg.devDependencies).toBeUndefined();
+      const pkg = JSON.parse(readFileSync(join(corpus.rootDir, app.dir, 'package.json'), 'utf8')) as {
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const pinned = { ...pkg.dependencies, ...pkg.devDependencies };
+      expect(Object.keys(pinned).length, app.name).toBeGreaterThan(0);
+      for (const version of Object.values(pinned)) expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      if (app.name === 'ts-utils') {
+        expect(pkg.dependencies).toBeUndefined();
+        expect(pkg.devDependencies?.typescript).toMatch(/^5\./); // TypeScript 5.x: plain JavaScript, no native binary
+        expect(Object.keys(pkg.devDependencies ?? {}).sort()).toEqual(['@types/node', 'typescript', 'vitest']);
+      } else {
+        expect(Object.keys(pkg.dependencies ?? {})).toHaveLength(1);
+        expect(pkg.devDependencies).toBeUndefined();
+      }
       expect(readFileSync(join(corpus.rootDir, app.dir, 'package-lock.json'), 'utf8')).toContain('lockfileVersion');
     }
   });

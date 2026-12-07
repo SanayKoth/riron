@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { awakeTimer } from '../run/awake-timer.js';
+import type { AwakeTimer, AwakeTimerOptions } from '../run/awake-timer.js';
 import { buildRunEnv } from '../run/env.js';
 import type { AppHandle } from '../run/harness.js';
 import { TreeTracker, isPidAlive, killTree } from '../run/process.js';
@@ -24,6 +26,8 @@ export interface Observation {
   firstErrorLine?: string;
   /** The app had ended (crashed or exited) after this probe. */
   appEnded?: boolean;
+  /** Time the machine was suspended (asleep) while this probe ran; only present when above 0. It is not counted in `durationMs` or against the probe's time limit. */
+  suspendedMs?: number;
   error?: ObservationError;
   errorMessage?: string;
   // HTTP
@@ -155,6 +159,8 @@ export interface RunProbesOptions {
    */
   fixedPaths?: Readonly<Record<string, string>>;
   signal?: AbortSignal;
+  /** Test hooks for the clock behind each probe's time limit (see `awakeTimer`). */
+  clock?: AwakeTimerOptions;
 }
 
 export interface RunProbesResult {
@@ -206,7 +212,7 @@ async function readCapped(response: Response): Promise<{ text: string; truncated
   return { text: Buffer.concat(chunks).subarray(0, MAX_CAPTURE_BYTES).toString('utf8'), truncated };
 }
 
-async function runHttp(handle: AppHandle, probe: HttpProbe, path: string, signal?: AbortSignal): Promise<Observation> {
+async function runHttp(handle: AppHandle, probe: HttpProbe, path: string, signal?: AbortSignal, clock?: AwakeTimerOptions): Promise<Observation> {
   const { request } = probe;
   const observation: Observation = {
     probeId: probe.id,
@@ -227,8 +233,10 @@ async function runHttp(handle: AppHandle, probe: HttpProbe, path: string, signal
     }
   }
   const timeoutMs = probe.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const signals = [AbortSignal.timeout(timeoutMs), ...(signal === undefined ? [] : [signal])];
-  const started = performance.now();
+  // The limit is measured in time the machine was awake: AbortSignal.timeout would fire on wake as if the whole sleep had been spent waiting.
+  const timeout = new AbortController();
+  const timer = awakeTimer(timeoutMs, () => timeout.abort(), clock);
+  const signals = [timeout.signal, ...(signal === undefined ? [] : [signal])];
   try {
     const response = await fetch(`${handle.result.url}${path}`, {
       method: request.method,
@@ -264,8 +272,15 @@ async function runHttp(handle: AppHandle, probe: HttpProbe, path: string, signal
       observation.errorMessage = err.cause?.code ?? err.cause?.message ?? err.message;
     }
   }
-  observation.durationMs = Math.round((performance.now() - started) * 10) / 10;
+  observation.durationMs = Math.round(timer.elapsedMs() * 10) / 10;
+  timer.cancel();
+  recordSuspended(observation, timer);
   return observation;
+}
+
+function recordSuspended(observation: Observation, timer: AwakeTimer): void {
+  const suspendedMs = Math.round(timer.suspendedMs());
+  if (suspendedMs > 0) observation.suspendedMs = suspendedMs;
 }
 
 type BinResolution = { file: string } | { error: 'unknown-bin' | 'unsupported-bin'; message: string };
@@ -316,7 +331,7 @@ async function runCli(handle: AppHandle, probe: CliProbe, appRoot: string, optio
     appRoot,
   });
   const timeoutMs = probe.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  const started = performance.now();
+  let cliTimer: AwakeTimer | undefined;
   const child = spawn(process.execPath, [resolved.file, ...probe.command.args], {
     cwd: appRoot,
     env,
@@ -348,10 +363,11 @@ async function runCli(handle: AppHandle, probe: CliProbe, appRoot: string, optio
       const done = (code: number | null, signal: NodeJS.Signals | null, spawnError?: Error): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cliTimer?.cancel();
         resolveOutcome({ code, signal, timedOut, ...(spawnError === undefined ? {} : { spawnError }) });
       };
-      const timer = setTimeout(() => {
+      // The limit is measured in time the machine was awake (see `awakeTimer`).
+      cliTimer = awakeTimer(timeoutMs, () => {
         timedOut = true;
         const pid = child.pid;
         const killed = pid === undefined ? Promise.resolve() : killTree({ tracker: new TreeTracker(pid, pid), graceMs: 500 }).then(() => undefined);
@@ -360,12 +376,15 @@ async function runCli(handle: AppHandle, probe: CliProbe, appRoot: string, optio
           child.stderr.destroy();
           done(child.exitCode, child.signalCode ?? 'SIGKILL');
         });
-      }, timeoutMs);
+      }, options.clock);
       child.once('error', (error) => done(null, null, error));
       child.once('close', (code, signal) => done(code, signal));
     },
   );
-  observation.durationMs = Math.round((performance.now() - started) * 10) / 10;
+  if (cliTimer !== undefined) {
+    observation.durationMs = Math.round(cliTimer.elapsedMs() * 10) / 10;
+    recordSuspended(observation, cliTimer);
+  }
   observation.stdout = Buffer.concat(out).toString('utf8');
   observation.stderr = Buffer.concat(err).toString('utf8');
   if (truncated) observation.outputTruncated = true;
@@ -432,7 +451,7 @@ export async function runProbes(
     const logBefore = handle.getLog().length;
     const observation =
       probe.kind === 'http'
-        ? await runHttp(handle, probe, path as string, options.signal)
+        ? await runHttp(handle, probe, path as string, options.signal, options.clock)
         : await runCli(handle, probe, appRoot, options);
     const suspicious =
       observation.error === 'connection' || observation.error === 'timeout' || (observation.status ?? 0) >= 500;

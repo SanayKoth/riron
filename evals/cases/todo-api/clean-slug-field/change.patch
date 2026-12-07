@@ -42,3 +42,202 @@ index 81224db..ce5dbd5 100644
  }
  
  function remove(id) {
+diff --git a/test/helpers.js b/test/helpers.js
+index 63d3633..bfe059b 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -14,6 +14,21 @@ function readSeed() {
+   return JSON.parse(fs.readFileSync(SEED_PATH, 'utf8'));
+ }
+ 
++// The slugs the API gives the seed todos: the title in lower case with dashes, the creation date and once/weekly.
++const SEED_SLUGS = [
++  'buy-milk-2026-11-30-weekly',
++  'write-the-release-notes-2026-11-28-once',
++  'water-the-plants-2026-11-27-weekly',
++  'book-dentist-appointment-2026-11-25-once',
++  'renew-passport-2026-11-20-once',
++  'call-the-landlord-2026-11-18-once',
++];
++
++// The seed todos as the API presents them: each one carries its slug.
++function presentedSeed() {
++  return readSeed().map((todo, index) => ({ ...todo, slug: SEED_SLUGS[index] }));
++}
++
+ // Asks the OS for a free ephemeral port on 127.0.0.1.
+ function freePort() {
+   return new Promise((resolve, reject) => {
+@@ -126,4 +141,4 @@ function freshModule(name, env = {}) {
+   }
+ }
+ 
+-module.exports = { readSeed, startServer, withServer, freshModule, sleep, ROOT };
++module.exports = { readSeed, presentedSeed, startServer, withServer, freshModule, sleep, ROOT };
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..4e266ec 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -2,7 +2,7 @@
+ 
+ const { test, describe, before, after } = require('node:test');
+ const assert = require('node:assert/strict');
+-const { readSeed, withServer, startServer, sleep } = require('./helpers');
++const { readSeed, presentedSeed, withServer, startServer, sleep } = require('./helpers');
+ 
+ describe('read-only routes (one shared server, nothing here changes data)', () => {
+   let server;
+@@ -21,18 +21,19 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+   test('GET /todos returns the seeded todos in stored order', async () => {
+     const res = await server.request('GET', '/todos');
+     assert.equal(res.status, 200);
+-    assert.deepEqual(res.body, readSeed());
++    assert.deepEqual(res.body, presentedSeed());
+   });
+ 
+-  // every todo in the list has id, title, done, repeat and createdAt with the right types
++  // every todo in the list has id, title, done, repeat, createdAt and slug with the right types
+   test('GET /todos items have the documented shape', async () => {
+     const res = await server.request('GET', '/todos');
+     for (const todo of res.body) {
+-      assert.deepEqual(Object.keys(todo).sort(), ['createdAt', 'done', 'id', 'repeat', 'title']);
++      assert.deepEqual(Object.keys(todo).sort(), ['createdAt', 'done', 'id', 'repeat', 'slug', 'title']);
+       assert.equal(typeof todo.id, 'string');
+       assert.equal(typeof todo.title, 'string');
+       assert.equal(typeof todo.done, 'boolean');
+       assert.equal(typeof todo.repeat, 'string');
++      assert.equal(typeof todo.slug, 'string');
+       assert.ok(!Number.isNaN(Date.parse(todo.createdAt)));
+     }
+   });
+@@ -41,7 +42,7 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+   test('GET /todos/:id returns one todo', async () => {
+     const res = await server.request('GET', '/todos/t-43');
+     assert.equal(res.status, 200);
+-    assert.deepEqual(res.body, readSeed()[2]);
++    assert.deepEqual(res.body, presentedSeed()[2]);
+   });
+ 
+   // GET /todos/:id answers 404 {"error":"todo not found"} for an unknown id
+@@ -92,6 +93,15 @@ describe('POST /todos', () => {
+     });
+   });
+ 
++  // a slug is the title in lower case with runs of other characters turned into single dashes, then the creation date and once/weekly
++  test('POST /todos gives the new todo a slug built from its title', async () => {
++    await withServer(async (s) => {
++      const created = (await s.request('POST', '/todos', { title: '  Pay: Rent & Bills!  ' })).body;
++      assert.equal(created.slug, `pay-rent-bills-${created.createdAt.slice(0, 10)}-once`);
++      assert.equal((await s.request('GET', `/todos/${created.id}`)).body.slug, created.slug);
++    });
++  });
++
+   // a todo created with POST can be fetched afterwards and shows up at the end of the list
+   test('the created todo is stored', async () => {
+     await withServer(async (s) => {
+@@ -179,7 +189,8 @@ describe('PATCH /todos/:id', () => {
+     await withServer(async (s) => {
+       const res = await s.request('PATCH', '/todos/t-41', { title: '  Buy oat milk ' });
+       assert.equal(res.status, 200);
+-      assert.deepEqual(res.body, { ...readSeed()[0], title: 'Buy oat milk' });
++      // the slug is built from the title, so it follows the new title
++      assert.deepEqual(res.body, { ...presentedSeed()[0], title: 'Buy oat milk', slug: 'buy-oat-milk-2026-11-30-weekly' });
+       assert.equal((await s.request('GET', '/todos/t-41')).body.title, 'Buy oat milk');
+     });
+   });
+@@ -220,7 +231,7 @@ describe('PATCH /todos/:id', () => {
+     await withServer(async (s) => {
+       const res = await s.request('PATCH', '/todos/t-46', {});
+       assert.equal(res.status, 200);
+-      assert.deepEqual(res.body, readSeed()[5]);
++      assert.deepEqual(res.body, presentedSeed()[5]);
+     });
+   });
+ 
+@@ -229,7 +240,7 @@ describe('PATCH /todos/:id', () => {
+     await withServer(async (s) => {
+       const res = await s.request('PATCH', '/todos/t-46');
+       assert.equal(res.status, 200);
+-      assert.deepEqual(res.body, readSeed()[5]);
++      assert.deepEqual(res.body, presentedSeed()[5]);
+     });
+   });
+ 
+@@ -237,7 +248,7 @@ describe('PATCH /todos/:id', () => {
+   test('cannot change id, repeat or createdAt', async () => {
+     await withServer(async (s) => {
+       const res = await s.request('PATCH', '/todos/t-41', { id: 'zzz', repeat: 'daily', createdAt: '2000-01-01T00:00:00.000Z' });
+-      assert.deepEqual(res.body, readSeed()[0]);
++      assert.deepEqual(res.body, presentedSeed()[0]);
+     });
+   });
+ 
+@@ -292,7 +303,7 @@ describe('server behaviour', () => {
+       await s.request('POST', '/todos', { title: 'temp' });
+     });
+     await withServer(async (s) => {
+-      assert.deepEqual((await s.request('GET', '/todos')).body, readSeed());
++      assert.deepEqual((await s.request('GET', '/todos')).body, presentedSeed());
+     });
+   });
+ 
+diff --git a/test/store.test.js b/test/store.test.js
+index 36a2a88..f37a814 100644
+--- a/test/store.test.js
++++ b/test/store.test.js
+@@ -2,14 +2,14 @@
+ 
+ const { test } = require('node:test');
+ const assert = require('node:assert/strict');
+-const { readSeed, freshModule } = require('./helpers');
++const { readSeed, presentedSeed, freshModule } = require('./helpers');
+ 
+ const freshStore = () => freshModule('store.js');
+ 
+ // list() returns the seeded todos in the order they are stored in data/seed.json
+ test('list returns the seeded todos in stored order', () => {
+   const store = freshStore();
+-  assert.deepEqual(store.list(), readSeed());
++  assert.deepEqual(store.list(), presentedSeed());
+ });
+ 
+ // list() hands out copies, so changing a returned todo or the returned array does not change the store
+@@ -26,7 +26,7 @@ test('list returns copies that cannot alter the store', () => {
+ // get() finds a todo by its id
+ test('get returns the todo with the given id', () => {
+   const store = freshStore();
+-  assert.deepEqual(store.get('t-42'), readSeed()[1]);
++  assert.deepEqual(store.get('t-42'), presentedSeed()[1]);
+ });
+ 
+ // get() returns undefined when no todo has that id
+@@ -51,17 +51,18 @@ test('get returns a copy', () => {
+   assert.equal(store.get('t-41').done, false);
+ });
+ 
+-// create() builds a new open, one-off todo with a generated id and a creation timestamp
++// create() builds a new open, one-off todo with a generated id, a creation timestamp and a slug
+ test('create returns a new todo with default fields', () => {
+   const store = freshStore();
+   const before = Date.now();
+   const todo = store.create({ title: 'Learn node:test' });
+   const after = Date.now();
+-  assert.deepEqual(Object.keys(todo).sort(), ['createdAt', 'done', 'id', 'repeat', 'title']);
++  assert.deepEqual(Object.keys(todo).sort(), ['createdAt', 'done', 'id', 'repeat', 'slug', 'title']);
+   assert.equal(todo.id, 't-100');
+   assert.equal(todo.title, 'Learn node:test');
+   assert.equal(todo.done, false);
+   assert.equal(todo.repeat, 'once');
++  assert.equal(todo.slug, `learn-node-test-${todo.createdAt.slice(0, 10)}-once`);
+   const created = new Date(todo.createdAt);
+   assert.equal(created.toISOString(), todo.createdAt);
+   assert.ok(created.getTime() >= before && created.getTime() <= after);
+@@ -151,7 +152,7 @@ test('update cannot change id, repeat or createdAt', () => {
+ // update() with no changes returns the todo unchanged
+ test('update with an empty changes object returns the todo as it is', () => {
+   const store = freshStore();
+-  assert.deepEqual(store.update('t-45', {}), readSeed()[4]);
++  assert.deepEqual(store.update('t-45', {}), presentedSeed()[4]);
+ });
+ 
+ // update() returns undefined when the id does not exist

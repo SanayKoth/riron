@@ -1,0 +1,22 @@
+{
+  "name": "ts-utils",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Small TypeScript library and CLI with a few JSON routes, used as a base app in the Riron evaluation corpus.",
+  "main": "dist/index.js",
+  "bin": {
+    "ts-utils": "bin/ts-utils.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "start": "node dist/server.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

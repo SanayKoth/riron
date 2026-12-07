@@ -1,0 +1,12 @@
+diff --git a/src/stats.ts b/src/stats.ts
+index 67da259..9ba1c4c 100644
+--- a/src/stats.ts
++++ b/src/stats.ts
+@@ -10,6 +10,7 @@ export interface Summary {
+ 
+ export function mean(values: readonly number[]): number {
+   if (values.length === 0) return 0;
++  const finite = values.filter((value) => Number.isFinite(value));
+   return sum(values) / values.length;
+ }
+ 

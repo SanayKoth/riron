@@ -15,3 +15,60 @@ index adc9e25..b1e5382 100644
  });
  
  app.get('/notes/:slug', async (request, reply) => {
+diff --git a/test/routes.test.js b/test/routes.test.js
+index fcf6159..83a8798 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -24,12 +24,13 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+     assert.deepEqual(res.body, { status: 'ok' });
+   });
+ 
+-  // GET /notes lists all notes, newest first by createdAt
++  // GET /notes answers { items, total }: all notes newest first by createdAt, and their count
+   test('GET /notes lists the notes newest first', async () => {
+     const res = await server.request('GET', '/notes');
+     assert.equal(res.status, 200);
+-    assert.deepEqual(res.body.map((n) => n.slug), SEED_SLUGS_NEWEST_FIRST);
+-    const dates = res.body.map((n) => n.createdAt);
++    assert.equal(res.body.total, res.body.items.length);
++    assert.deepEqual(res.body.items.map((n) => n.slug), SEED_SLUGS_NEWEST_FIRST);
++    const dates = res.body.items.map((n) => n.createdAt);
+     assert.deepEqual(dates, [...dates].sort().reverse());
+   });
+ 
+@@ -37,7 +38,7 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+   test('GET /notes items are summaries without body or meta', async () => {
+     const res = await server.request('GET', '/notes');
+     const seed = new Map(readSeed().map((n) => [n.slug, n]));
+-    for (const item of res.body) {
++    for (const item of res.body.items) {
+       assert.deepEqual(Object.keys(item).sort(), ['createdAt', 'slug', 'tags', 'title']);
+       const note = seed.get(item.slug);
+       assert.equal(item.title, note.title);
+@@ -208,7 +209,7 @@ describe('POST /notes', () => {
+     await withServer(async (s) => {
+       const created = (await s.request('POST', '/notes', { title: 'Fresh idea', body: 'zebra stripes', tags: ['zoo'] })).body;
+       assert.deepEqual((await s.request('GET', '/notes/fresh-idea')).body, created);
+-      const list = (await s.request('GET', '/notes')).body;
++      const list = (await s.request('GET', '/notes')).body.items;
+       assert.equal(list.length, 7);
+       assert.equal(list[0].slug, 'fresh-idea');
+       assert.deepEqual((await s.request('GET', '/search?q=zebra')).body, [{ slug: 'fresh-idea', title: 'Fresh idea' }]);
+@@ -290,7 +291,7 @@ describe('POST /notes', () => {
+     await withServer(async (s) => {
+       await s.request('POST', '/notes', { title: '' });
+       await s.request('POST', '/notes', { title: 'Grocery list' });
+-      assert.equal((await s.request('GET', '/notes')).body.length, 6);
++      assert.equal((await s.request('GET', '/notes')).body.total, 6);
+     });
+   });
+ 
+@@ -319,7 +320,7 @@ describe('server behaviour', () => {
+     });
+     await withServer(async (s) => {
+       assert.equal((await s.request('GET', '/notes/temporary')).status, 404);
+-      assert.equal((await s.request('GET', '/notes')).body.length, 6);
++      assert.equal((await s.request('GET', '/notes')).body.total, 6);
+     });
+   });
+ 

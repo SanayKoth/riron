@@ -11,3 +11,59 @@ index 9008fc0..db2ca7f 100644
  });
  
  app.use(errorHandler);
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..661b9eb 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -4,6 +4,9 @@ const { test, describe, before, after } = require('node:test');
+ const assert = require('node:assert/strict');
+ const { readSeed, withServer, startServer, sleep } = require('./helpers');
+ 
++// the counts part of a /stats body (total, done, open), without the generatedAt timestamp
++const counts = ({ total, done, open }) => ({ total, done, open });
++
+ describe('read-only routes (one shared server, nothing here changes data)', () => {
+   let server;
+   before(async () => { server = await startServer(); });
+@@ -61,7 +64,18 @@ describe('read-only routes (one shared server, nothing here changes data)', () =
+   test('GET /stats returns totals for the seed data', async () => {
+     const res = await server.request('GET', '/stats');
+     assert.equal(res.status, 200);
+-    assert.deepEqual(res.body, { total: 6, done: 2, open: 4 });
++    assert.deepEqual(counts(res.body), { total: 6, done: 2, open: 4 });
++  });
++
++  // GET /stats also reports generatedAt, the ISO time at which the counts were taken
++  test('GET /stats carries a generatedAt ISO timestamp', async () => {
++    const before = Date.now();
++    const res = await server.request('GET', '/stats');
++    const after = Date.now();
++    assert.equal(typeof res.body.generatedAt, 'string');
++    assert.equal(new Date(res.body.generatedAt).toISOString(), res.body.generatedAt);
++    const at = Date.parse(res.body.generatedAt);
++    assert.ok(at >= before - 1000 && at <= after + 1000, `generatedAt ${res.body.generatedAt} is not close to now`);
+   });
+ 
+   // a path that no route handles answers 404
+@@ -190,10 +204,10 @@ describe('PATCH /todos/:id', () => {
+       const done = await s.request('PATCH', '/todos/t-41', { done: true });
+       assert.equal(done.status, 200);
+       assert.equal(done.body.done, true);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 6, done: 3, open: 3 });
++      assert.deepEqual(counts((await s.request('GET', '/stats')).body), { total: 6, done: 3, open: 3 });
+       const open = await s.request('PATCH', '/todos/t-42', { done: false });
+       assert.equal(open.body.done, false);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 6, done: 2, open: 4 });
++      assert.deepEqual(counts((await s.request('GET', '/stats')).body), { total: 6, done: 2, open: 4 });
+     });
+   });
+ 
+@@ -268,7 +282,7 @@ describe('DELETE /todos/:id', () => {
+       assert.equal((await s.request('GET', '/todos/t-44')).status, 404);
+       const ids = (await s.request('GET', '/todos')).body.map((t) => t.id);
+       assert.deepEqual(ids, ['t-41', 't-42', 't-43', 't-45', 't-46']);
+-      assert.deepEqual((await s.request('GET', '/stats')).body, { total: 5, done: 1, open: 4 });
++      assert.deepEqual(counts((await s.request('GET', '/stats')).body), { total: 5, done: 1, open: 4 });
+     });
+   });
+ 

@@ -1,0 +1,23 @@
+{
+  "id": "ts-utils/bug-table-rounds-mean",
+  "app": "ts-utils",
+  "type": "bug",
+  "description": "The stats table prints the mean with no decimals. Only test/cli.test.ts covers it, and that test runs the command line as a child process without importing src/table.ts, so related-test selection does not pick it. Ground truth is a bug; the expected outcome of the fast checks in related mode is a miss.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the full suite fails in test/cli.test.ts; related mode does not select it",
+        "test": "ts-utils command line prints a summary table with two decimals"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "low",
+    "category": "wrong-result",
+    "layer": "cli",
+    "probeType": "needs-custom-probe"
+  }
+}

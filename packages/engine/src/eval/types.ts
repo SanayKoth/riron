@@ -22,15 +22,31 @@ export type ExpectedProbe =
   | { kind: 'cli'; bin: string; args: string[] };
 
 /**
- * `new-failure` and `new-version-fails-to-start` are the v0 finding kinds. `any` matches a finding
- * of any kind (including kinds that do not exist yet) on the entry's probe.
+ * `new-failure` and `new-version-fails-to-start` are the v0 finding kinds; `check-regression` is
+ * the fast-check kind (Task 7). `any` matches a finding of any kind (including kinds that do not
+ * exist yet) on the entry's probe.
  */
-export type ExpectedKind = 'new-failure' | 'new-version-fails-to-start' | 'any';
+export type ExpectedKind = 'new-failure' | 'new-version-fails-to-start' | 'check-regression' | 'any';
+
+/** The test-weakening signals a case may expect the report to carry (Task 7, section 3c). */
+export const SIGNAL_NAMES = [
+  'build-script-changed',
+  'typecheck-script-changed',
+  'lint-script-changed',
+  'test-script-changed',
+  'removed-tests',
+  'newly-skipped',
+] as const;
+export type SignalName = (typeof SIGNAL_NAMES)[number];
 
 export interface ExpectedFinding {
   kind: ExpectedKind;
-  /** Required for `new-failure` and `any`; forbidden for `new-version-fails-to-start`. */
+  /** Required for `new-failure` and `any`; forbidden for `new-version-fails-to-start` and `check-regression`. */
   probe?: ExpectedProbe;
+  /** `check-regression` only: the finding must list this check (`build`, `typecheck`, `lint` or `test`). */
+  check?: string;
+  /** `check-regression` with `check: "test"` only: the full name of the test that must be among the failing tests (`ts-utils`). */
+  test?: string;
   /** Free text for people (which request would reveal the bug). Ignored by the scorer. */
   note?: string;
 }
@@ -41,6 +57,8 @@ export interface CaseExpect {
   findings?: ExpectedFinding[];
   /** Bugs only: other findings that are also correct, or `"any"`. */
   alsoValid?: ExpectedFinding[] | 'any';
+  /** Signals the report must carry (every one of them), checked in addition to the findings. */
+  signals?: SignalName[];
 }
 
 export interface EvalCase {
@@ -97,6 +115,10 @@ export type RunProbeInfo =
 export interface RunFinding {
   /** The engine's finding kind, kept as a plain string so kinds added later are carried through. */
   kind: string;
+  /** `check-regression` findings: the checks they list. */
+  checks?: string[];
+  /** `check-regression` findings: the new failing items (`<file>::<full test name>` for tests). */
+  items?: string[];
   probeId?: string;
   probe?: RunProbeInfo;
   summary: string;
@@ -108,7 +130,28 @@ export interface RunVerdict {
   verdict: string;
 }
 
-export type RunStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start' | 'error';
+export type RunStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start' | 'skipped' | 'error';
+
+/** What the fast checks of one case run did (absent when they were off). */
+export interface RunChecks {
+  /** `ran`, `skipped` (documentation-only) or `could-not-verify`. */
+  status: string;
+  reason?: string;
+  /** From the start of the inspection to the end of the fast checks, in ms. */
+  latencyMs: number;
+  /** Reference check results served from the cache, over all that were needed. */
+  cache: { hits: number; needed: number };
+  perCheck: { id: string; verdict: string; referenceMs: number; nextMs: number; referenceCached: boolean; relatedTests?: number }[];
+  /** Signal kinds the report carries. */
+  signals: string[];
+  probesSkipped?: string;
+}
+
+/** The findings the probe stage alone gives for a case whose probes were skipped by a fast-check failure (a shadow run, eval only). */
+export interface ProbeShadow {
+  status: string;
+  findings: RunFinding[];
+}
 
 export interface CaseRun {
   caseId: string;
@@ -119,6 +162,9 @@ export interface CaseRun {
   findings: RunFinding[];
   verdicts: RunVerdict[];
   timing: { totalMs: number; setupMs: number; diffMs: number; engineMs?: number };
+  checks?: RunChecks;
+  /** Only when the fast checks skipped the probe stage: what the probe stage alone finds on the same change. */
+  probeShadow?: ProbeShadow;
   /** Runner errors (an exception in this case run), or warnings from the engine. */
   errors: string[];
 }
@@ -128,6 +174,6 @@ export interface RunResults {
   engineCommit: string;
   node: string;
   startedAt: string;
-  options: { app?: string; case?: string; repeat: number };
+  options: { app?: string; case?: string; repeat: number; checks?: boolean };
   runs: CaseRun[];
 }

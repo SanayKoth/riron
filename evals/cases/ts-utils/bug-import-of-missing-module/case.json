@@ -1,0 +1,28 @@
+{
+  "id": "ts-utils/bug-import-of-missing-module",
+  "app": "ts-utils",
+  "type": "bug",
+  "description": "server.ts imports ./request-id.ts, a file that does not exist. TypeScript reports TS2307 in build and typecheck, and the server fails to start.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "build"
+      },
+      {
+        "kind": "check-regression",
+        "check": "typecheck"
+      },
+      {
+        "kind": "new-version-fails-to-start"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "high",
+    "category": "startup",
+    "layer": "startup",
+    "probeType": "startup"
+  }
+}

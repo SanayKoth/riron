@@ -1,0 +1,22 @@
+{
+  "id": "ts-utils/bug-unused-variable-no-lint-script",
+  "app": "ts-utils",
+  "type": "bug",
+  "description": "mean() computes a list of finite values and then ignores it, so NaN still pollutes the mean. A linter would flag the unused variable, but the project has no lint script, so the lint check is absent, which is not a finding. Nothing else sees it.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "lint",
+        "note": "no lint script exists"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "low",
+    "category": "input-handling",
+    "layer": "data",
+    "probeType": "needs-custom-probe"
+  }
+}

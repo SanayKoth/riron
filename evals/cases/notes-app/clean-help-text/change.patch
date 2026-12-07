@@ -31,3 +31,39 @@ index e10e1a3..a982a8d 100644
  `;
  
  function readVersion() {
+diff --git a/test/cli.test.js b/test/cli.test.js
+index ef2fa37..2a228ee 100644
+--- a/test/cli.test.js
++++ b/test/cli.test.js
+@@ -3,19 +3,24 @@ import assert from 'node:assert/strict';
+ import { runCli, readVersion } from './helpers.js';
+ 
+ const USAGE_LINES = [
+-  'notes --help           show this help',
+-  'notes --version        show the version',
+-  'notes list             list every note',
+-  'notes show <slug>      show one note',
++  'notes <command> [options]',
++  'list             print one line per note: [FIRST TAG] slug  title',
++  "show <slug>      print a note's title, tags and body (the slug is normalised first)",
++  '-h, --help       print this help and exit',
++  '-v, --version    print the version and exit',
++  'notes list',
++  'notes show grocery-list',
+ ];
+ 
+-// `notes --help` prints the usage text and exits 0
++// `notes --help` prints the usage text (USAGE, COMMANDS, OPTIONS and EXAMPLES sections) and exits 0
+ test('--help prints the usage and exits 0', async () => {
+   const { code, stdout, stderr } = await runCli(['--help']);
+   assert.equal(code, 0);
+   assert.equal(stderr, '');
+-  assert.match(stdout, /^notes: read the notes in the data folder\n/);
+-  assert.match(stdout, /Usage:/);
++  assert.match(stdout, /^notes - a tiny reader for the notes service data\n/);
++  for (const section of ['USAGE', 'COMMANDS', 'OPTIONS', 'EXAMPLES']) {
++    assert.match(stdout, new RegExp(`^${section}$`, 'm'), section);
++  }
+   for (const line of USAGE_LINES) assert.ok(stdout.includes(line), line);
+ });
+ 

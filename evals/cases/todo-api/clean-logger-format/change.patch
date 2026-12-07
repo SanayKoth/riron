@@ -11,3 +11,53 @@ index b8c598a..315a84b 100644
    });
    next();
  }
+diff --git a/test/lib.test.js b/test/lib.test.js
+index bca447b..51cc899 100644
+--- a/test/lib.test.js
++++ b/test/lib.test.js
+@@ -94,10 +94,10 @@ test('errorHandler keeps a 5xx status but hides its message', () => {
+   assert.deepEqual(res.body, { error: 'internal error' });
+ });
+ 
+-// the request logger writes one line (method, URL, status, time) when the response finishes, and calls next
++// the request logger writes one line (timestamp, [todo-api], method, URL, "-> status", time in ms, client address) when the response finishes, and calls next
+ test('requestLogger logs one line per finished request', () => {
+   const { requestLogger } = freshModule('logger.js');
+-  const req = { method: 'GET', originalUrl: '/todos?x=1' };
++  const req = { method: 'GET', originalUrl: '/todos?x=1', ip: '203.0.113.7' };
+   const res = fakeRes();
+   res.statusCode = 200;
+   let nextCalled = 0;
+@@ -108,7 +108,7 @@ test('requestLogger logs one line per finished request', () => {
+     res.emit('finish');
+   });
+   assert.equal(logs.length, 1);
+-  assert.match(logs[0], /^GET \/todos\?x=1 200 \d+ms$/);
++  assert.match(logs[0], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \[todo-api\] GET \/todos\?x=1 -> 200 \(\d+ ms\) from 203\.0\.113\.7$/);
+ });
+ 
+ // the request logger prints nothing until the response has finished
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..838cdab 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -296,14 +296,16 @@ describe('server behaviour', () => {
+     });
+   });
+ 
+-  // the server prints a "listening" line at startup and one log line per finished request
++  // the server prints a "listening" line at startup and one log line per finished request:
++  // timestamp, [todo-api], method, URL, "-> status", the duration in ms and the client address
+   test('logs the startup line and one line per request', async () => {
+     await withServer(async (s) => {
+       assert.match(s.output(), new RegExp(`todo-api listening on http://127\\.0\\.0\\.1:${s.port}`));
+       await s.request('GET', '/todos/t-999');
++      const line = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[todo-api\] GET \/todos\/t-999 -> 404 \(\d+ ms\) from \S+$/m;
+       const deadline = Date.now() + 2000;
+-      while (!/GET \/todos\/t-999 404 \d+ms/.test(s.output()) && Date.now() < deadline) await sleep(25);
+-      assert.match(s.output(), /GET \/todos\/t-999 404 \d+ms/);
++      while (!line.test(s.output()) && Date.now() < deadline) await sleep(25);
++      assert.match(s.output(), line);
+     });
+   });
+ });

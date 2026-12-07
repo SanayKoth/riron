@@ -6,6 +6,7 @@ import { ensureHome, resolveHomeDir } from '../home/index.js';
 import { VERDICTS } from '../probe/compare.js';
 import { describeProbe, validateProbeFile } from '../probe/format.js';
 import type { Probe } from '../probe/format.js';
+import { formatChecks } from '../checks/format.js';
 import { exitCodeFor } from '../probe/report.js';
 import type { Report } from '../probe/report.js';
 import { MAX_CONCURRENCY } from '../probe/differential.js';
@@ -13,7 +14,7 @@ import { reapStaleRuns, suggestNodeRecipe, validateRecipe } from '../run/index.j
 import type { Recipe } from '../run/index.js';
 
 const USAGE =
-  'Usage (from packages/engine): pnpm run diff <projectRoot> [--reference <rev>] [--recipe <file>] [--probes <file>] [--concurrency N] [--json]';
+  'Usage (from packages/engine): pnpm run diff <projectRoot> [--reference <rev>] [--recipe <file>] [--probes <file>] [--concurrency N] [--no-checks] [--json]';
 const SANDBOX_NOTE = 'Note: runs are not sandboxed; only run projects you trust.';
 const MAX_SHOWN_DIFFERENCES = 3;
 const LOG_LINES = 20;
@@ -34,10 +35,15 @@ function oneLine(text: string): string {
 
 function printReport(report: Report, path: string): void {
   const out = (line = ''): void => console.log(line);
-  out(`discovered: ${report.discovery.routes} routes, ${report.discovery.pages} pages, ${report.discovery.bins} bins`);
-  out(`probes: ${report.coverage.probes}`);
+  if (report.probesSkipped === undefined) {
+    out(`discovered: ${report.discovery.routes} routes, ${report.discovery.pages} pages, ${report.discovery.bins} bins`);
+    out(`probes: ${report.coverage.probes}`);
+  } else {
+    out(`probes: skipped (${report.probesSkipped})`);
+  }
   for (const warning of report.warnings) out(`warning: ${warning}`);
   out(`reference: ${report.reference.rev} (tree ${report.reference.treeId}); new: working tree (tree ${report.next.treeId})`);
+  if (report.checks !== undefined) for (const line of formatChecks(report.checks)) out(line);
   for (const run of report.runs) {
     const timing = report.timing.runs.find((t) => t.name === run.name);
     const times = timing === undefined ? '' : `; start ${timing.startMs} ms, probes ${timing.probeMs} ms, total ${timing.totalMs} ms`;
@@ -54,10 +60,13 @@ function printReport(report: Report, path: string): void {
   out(`suspected findings: ${report.findings.length}`);
   for (const finding of report.findings) {
     const detail = finding.kind === 'new-version-fails-to-start' && report.reason !== undefined ? `${finding.summary}: ${report.reason}` : finding.summary;
-    out(`  - [suspected, differential probe] ${detail}`);
+    out(`  - [suspected, ${finding.evidenceLevel}] ${detail}`);
     const errorLine = finding.evidence.firstErrorLine;
     if (typeof errorLine === 'string' && errorLine !== '') out(indent(`error: ${oneLine(errorLine)}`));
-    if (finding.kind === 'new-version-fails-to-start') {
+    if (finding.kind === 'check-regression') {
+      const items = finding.evidence.items;
+      if (Array.isArray(items)) for (const item of items.slice(0, 5)) out(indent(String(item)));
+    } else if (finding.kind === 'new-version-fails-to-start') {
       const tail = finding.evidence.logTail;
       if (typeof tail === 'string' && tail !== '') out(indent(`last log lines:\n${lastLines(tail, LOG_LINES)}`));
     } else {
@@ -90,6 +99,7 @@ async function main(): Promise<number> {
         recipe: { type: 'string' },
         probes: { type: 'string' },
         concurrency: { type: 'string' },
+        'no-checks': { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -152,6 +162,7 @@ async function main(): Promise<number> {
     projectRoot,
     recipe,
     concurrency,
+    checks: values['no-checks'] !== true,
     signal: abort.signal,
     ...(values.reference === undefined ? {} : { rev: values.reference }),
     ...(probes === undefined ? {} : { probes }),

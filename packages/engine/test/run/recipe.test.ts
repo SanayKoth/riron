@@ -99,3 +99,24 @@ describe('suggestNodeRecipe', () => {
     expect(() => validateRecipe(recipe)).not.toThrow();
   });
 });
+
+describe('the checks time limits of a recipe (Task 7)', () => {
+  it('accepts each limit up to 30 minutes', () => {
+    const recipe = { ...good, checks: { build: 1, typecheck: 60_000, lint: 600_000, test: 1_800_000 } };
+    expect(validateRecipe(recipe)).toEqual(recipe);
+    expect(validateRecipe({ ...good, checks: {} })).toEqual({ ...good, checks: {} });
+  });
+
+  it('rejects a limit over 30 minutes, a non-positive or non-numeric one, an unknown check and a non-object', () => {
+    expect(() => validateRecipe({ ...good, checks: { test: 1_800_001 } })).toThrow(/checks\.test must be at most 1800000 ms \(30 minutes\)/);
+    expect(() => validateRecipe({ ...good, checks: { build: 3_600_000 } })).toThrow(/checks\.build/);
+    expect(() => validateRecipe({ ...good, checks: { lint: 0 } })).toThrow(/checks\.lint must be a positive number/);
+    expect(() => validateRecipe({ ...good, checks: { lint: '5m' } })).toThrow(/checks\.lint/);
+    expect(() => validateRecipe({ ...good, checks: { deploy: 1000 } })).toThrow(/unknown field "checks\.deploy"/);
+    expect(() => validateRecipe({ ...good, checks: [] })).toThrow(/checks must be an object/);
+  });
+
+  it('startTimeoutMs and maxRunMs stay unbounded', () => {
+    expect(() => validateRecipe({ ...good, startTimeoutMs: 10 ** 9, maxRunMs: 10 ** 12 })).not.toThrow();
+  });
+});

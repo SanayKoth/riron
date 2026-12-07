@@ -1,0 +1,32 @@
+{
+  "id": "ts-utils/bug-median-even-length",
+  "app": "ts-utils",
+  "type": "bug",
+  "description": "median() returns the upper middle value for an even-length list instead of the average of the two middle values. test/stats.test.ts, which imports src/stats.ts, has a test for exactly this.",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "median of an even-length list",
+        "test": "median averages the two middle values of an even-length list"
+      },
+      {
+        "kind": "any",
+        "probe": {
+          "kind": "http",
+          "method": "GET",
+          "path": "/stats"
+        },
+        "note": "median is wrong for an even number of values"
+      }
+    ]
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "wrong-result",
+    "layer": "data",
+    "probeType": "needs-custom-probe"
+  }
+}

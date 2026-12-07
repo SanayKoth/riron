@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-new-test",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "A new passing test is added to test/arrays.test.ts; no source file changes.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

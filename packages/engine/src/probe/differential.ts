@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import type { ChecksSection } from '../checks/types.js';
 import { startApp } from '../run/harness.js';
 import type { AppHandle, StartResult } from '../run/harness.js';
 import type { Recipe } from '../run/recipe.js';
@@ -41,6 +42,14 @@ export interface DifferentialOptions {
   /** Warnings to carry into the report (for example from the snapshot). */
   warnings?: string[];
   now?: Date;
+  /** The fast checks of Task 7 (already run), and the findings they produced. They go into the report. */
+  checks?: ChecksSection;
+  checkFindings?: Finding[];
+  /**
+   * Do not run the probe stage; write the report with the checks only. `skipped` is for a change
+   * that needs no inspection at all (documentation only).
+   */
+  skipProbes?: { status: 'compared' | 'skipped'; reason: string };
 }
 
 export interface DifferentialResult extends WrittenReport {
@@ -71,6 +80,7 @@ function startRecord(name: RunName, result: StartResult, pid: number): RunStart 
     ...(result.signal === undefined ? {} : { signal: result.signal }),
     ...(result.status === 'ready' ? {} : { logTail: result.logTail }),
     warnings: result.warnings,
+    ...(result.suspendedMs === undefined ? {} : { suspendedMs: result.suspendedMs }),
   };
 }
 
@@ -130,11 +140,16 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
   }
   const warnings: string[] = [...(options.warnings ?? [])];
 
+  // 0. the probe stage may be skipped (a fast-check failure, or nothing to inspect)
+  const skipped = options.skipProbes;
+
   // 1. discover and generate
   let probes: Probe[];
   let origins: Record<string, FoundIn> = {};
   let targets: Targets = { routes: [], pages: [], bins: [], warnings: [] };
-  if (options.probes !== undefined) {
+  if (skipped !== undefined) {
+    probes = [];
+  } else if (options.probes !== undefined) {
     const ids = new Set<string>();
     probes = options.probes.map((probe) => {
       const valid = validateProbe(probe);
@@ -149,7 +164,7 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
     origins = generated.origins;
     warnings.push(...targets.warnings, ...generated.warnings);
   }
-  checkBins(probes, [options.referenceExportDir, options.newExportDir]);
+  if (skipped === undefined) checkBins(probes, [options.referenceExportDir, options.newExportDir]);
   const probeById = new Map(probes.map((probe) => [probe.id, probe]));
 
   const referenceInfo = {
@@ -184,6 +199,12 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       (o) => o.status === 404 && probeById.get(o.probeId)?.source !== 'generated:notfound',
     ).length;
     const noise = parts.noise ?? [];
+    // A probe during which the machine slept: the measurement is recorded, the verdict rules are unchanged.
+    const sleepWarnings = outcomes.flatMap((outcome) =>
+      (outcome.observations ?? [])
+        .filter((observation) => observation.suspendedMs !== undefined)
+        .map((observation) => `the machine was suspended for about ${Math.round((observation.suspendedMs as number) / 1000)} s during probe ${observation.probeId} of run ${outcome.name}; that time is not counted against the probe's time limit`),
+    );
     const report: Report = {
       status,
       ...(parts.reason === undefined ? {} : { reason: parts.reason }),
@@ -197,7 +218,9 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       noiseSummary: { probesWithNoise: noise.length, noise },
       discovery,
       runs: outcomes.map((outcome) => outcome.start),
-      warnings: [...warnings, ...(parts.warnings ?? [])],
+      warnings: [...warnings, ...(parts.warnings ?? []), ...sleepWarnings],
+      ...(options.checks === undefined ? {} : { checks: options.checks }),
+      ...(options.skipProbes === undefined ? {} : { probesSkipped: options.skipProbes.reason }),
     };
     const observations: RunObservations[] = outcomes.flatMap((outcome) =>
       outcome.observations === undefined ? [] : [{ name: outcome.name, observations: outcome.observations }],
@@ -212,6 +235,10 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
     });
     return { ...written, report };
   };
+
+  if (skipped !== undefined) {
+    return finish(skipped.status, { reason: skipped.reason, findings: options.checkFindings ?? [] });
+  }
 
   // 2. dependencies, before any app starts
   const differing = [
@@ -382,5 +409,5 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       probe: result.probe,
       evidence: { ...result.details },
     }));
-  return finish('compared', { outcomes, results, noise: compared.noise, findings });
+  return finish('compared', { outcomes, results, noise: compared.noise, findings: [...(options.checkFindings ?? []), ...findings] });
 }

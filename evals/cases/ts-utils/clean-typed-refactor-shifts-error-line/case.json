@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-typed-refactor-shifts-error-line",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "Types are added above the existing, unrelated type error in src/legacy.ts, so the error moves down by several lines. It is the same error (same file, code and message), so typecheck is same-fail and not a finding; the known failing test in test/known-issues.test.ts is also unchanged.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

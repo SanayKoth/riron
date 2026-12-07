@@ -11,3 +11,40 @@ index 9008fc0..0c0deff 100644
    }
    res.status(201).json(store.create({ title }));
  });
+diff --git a/test/routes.test.js b/test/routes.test.js
+index d6d1be4..4e4b1e5 100644
+--- a/test/routes.test.js
++++ b/test/routes.test.js
+@@ -133,24 +133,24 @@ describe('POST /todos', () => {
+     });
+   });
+ 
+-  // POST /todos answers 400 "title is required" when the title is missing, empty, blank or not a string
+-  test('rejects a missing, blank or non-string title with 400', async () => {
++  // POST /todos answers 422 with a clear message when the title is missing, empty, blank or not a string
++  test('rejects a missing, blank or non-string title with 422', async () => {
+     await withServer(async (s) => {
+       const bodies = [{}, { title: '' }, { title: '   ' }, { title: 42 }, { title: null }, { title: ['a'] }, { title: { a: 1 } }, []];
+       for (const body of bodies) {
+         const res = await s.request('POST', '/todos', body);
+-        assert.equal(res.status, 400, JSON.stringify(body));
+-        assert.deepEqual(res.body, { error: 'title is required' }, JSON.stringify(body));
++        assert.equal(res.status, 422, JSON.stringify(body));
++        assert.deepEqual(res.body, { error: 'title is required and must be a non-empty string' }, JSON.stringify(body));
+       }
+     });
+   });
+ 
+-  // POST /todos with no body at all answers 400 "title is required"
+-  test('rejects a request without a body with 400', async () => {
++  // POST /todos with no body at all answers 422 with the same message
++  test('rejects a request without a body with 422', async () => {
+     await withServer(async (s) => {
+       const res = await s.request('POST', '/todos');
+-      assert.equal(res.status, 400);
+-      assert.deepEqual(res.body, { error: 'title is required' });
++      assert.equal(res.status, 422);
++      assert.deepEqual(res.body, { error: 'title is required and must be a non-empty string' });
+     });
+   });
+ 

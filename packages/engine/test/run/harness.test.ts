@@ -301,6 +301,46 @@ describe('startApp: limits', () => {
     expect(await portIsFree(handle.result.port)).toBe(true);
   });
 
+  describe('awake time (a simulated sleep: the injected clock jumps; nothing really sleeps)', () => {
+    const slowServer = `setTimeout(() => require('http').createServer((q, r) => r.end('late')).listen(Number(process.env.PORT), '127.0.0.1'), 1500);`;
+    const sleepClock = () => {
+      let offset = 0;
+      return { clock: { now: () => performance.now() + offset, tickMs: 25 }, sleep: (ms: number) => void (offset += ms) };
+    };
+
+    it('a start that spans a sleep longer than the start timeout is not timed out; the sleep is recorded with a warning', async () => {
+      const { clock, sleep } = sleepClock();
+      setTimeout(() => sleep(600_000), 300); // ten minutes pass in the middle of the start
+      const handle = track(await startApp({ ...makeRunSetup({ serverJs: slowServer }), recipe: { ...httpRecipe, startTimeoutMs: 30_000 }, baseEnv: SECRET_BASE_ENV, clock }));
+      expect(handle.result.status).toBe('ready');
+      expect(handle.result.suspendedMs).toBeGreaterThan(590_000);
+      expect(handle.result.warnings.join('\n')).toMatch(/suspended for about \d+ s while the app started/);
+    });
+
+    it('the start timeout still holds in awake time when the machine slept meanwhile', async () => {
+      const { clock, sleep } = sleepClock();
+      setTimeout(() => sleep(600_000), 200);
+      const handle = track(await startApp({ ...makeRunSetup({ serverJs: 'setInterval(() => {}, 1000);' }), recipe: { ...httpRecipe, startTimeoutMs: 1500 }, baseEnv: SECRET_BASE_ENV, clock }));
+      expect(handle.result.status).toBe('start-timeout');
+      expect(handle.result.startMs).toBeGreaterThanOrEqual(1400); // 1.5 s of awake time had to pass
+      expect(handle.result.startMs).toBeLessThan(10_000);
+      expect(handle.result.suspendedMs).toBeGreaterThan(590_000);
+    });
+
+    it('a run that spans a sleep longer than maxRunMs is not cut short; the end records the sleep', async () => {
+      const { clock, sleep } = sleepClock();
+      const handle = track(await startApp({ ...makeRunSetup(), recipe: { ...httpRecipe, maxRunMs: 1500 }, baseEnv: SECRET_BASE_ENV, clock }));
+      expect(handle.result.status).toBe('ready');
+      const readyAt = Date.now();
+      setTimeout(() => sleep(600_000), 300);
+      const end = await handle.ended;
+      expect(end.reason).toEqual({ kind: 'time-limit' });
+      expect(Date.now() - readyAt).toBeGreaterThanOrEqual(1000); // it ended after about 1.5 s of awake time, not at the first tick after the jump
+      expect(end.suspendedMs).toBeGreaterThan(590_000);
+      expect(end.warnings.join('\n')).toMatch(/suspended for about \d+ s while the app ran/);
+    });
+  });
+
   it('reports an app that crashes after it was ready through handle.ended', async () => {
     const server = `
       require('http').createServer((q, r) => r.end('ok')).listen(Number(process.env.PORT), '127.0.0.1');

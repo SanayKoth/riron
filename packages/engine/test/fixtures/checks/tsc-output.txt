@@ -1,0 +1,6 @@
+src/server.ts(21,5): error TS2322: Type '{ code: number; body: { chunks: string[][]; }; }' is not assignable to type 'HandlerResult'.
+  Object literal may only specify known properties, and 'code' does not exist in type 'HandlerResult'.
+src/legacy.ts(9,72): error TS2353: Object literal may only specify known properties, and 'trim' does not exist in type '{ delimiter: string; }'.
+src/cli.ts(3,10): error TS2305: Module '"./table.ts"' has no exported member 'formatTable'.
+error TS18003: No inputs were found in config file '/tmp/x/tsconfig.json'.
+src/pretty.ts:4:7 - error TS2304: Cannot find name 'foo'.

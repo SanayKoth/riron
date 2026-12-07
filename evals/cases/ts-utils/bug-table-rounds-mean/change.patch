@@ -1,0 +1,13 @@
+diff --git a/src/table.ts b/src/table.ts
+index 9212f19..4416f60 100644
+--- a/src/table.ts
++++ b/src/table.ts
+@@ -4,7 +4,7 @@ import type { Summary } from './stats.ts';
+ export function formatSummary(summary: Summary): string {
+   const rows: [string, string][] = [
+     ['count', String(summary.count)],
+-    ['mean', summary.mean.toFixed(2)],
++    ['mean', summary.mean.toFixed(0)],
+     ['median', summary.median.toFixed(2)],
+     ['min', String(summary.min)],
+     ['max', String(summary.max)],

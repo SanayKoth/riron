@@ -1,5 +1,5 @@
 {
-  "version": "v0",
+  "version": "v1",
   "apps": [
     {
       "name": "todo-api",
@@ -15,6 +15,15 @@
       "dir": "apps/notes-app",
       "recipe": {
         "command": ["node", "server.js"],
+        "ready": { "kind": "http", "path": "/health" },
+        "startTimeoutMs": 15000
+      }
+    },
+    {
+      "name": "ts-utils",
+      "dir": "apps/ts-utils",
+      "recipe": {
+        "command": ["node", "src/server.ts"],
         "ready": { "kind": "http", "path": "/health" },
         "startTimeoutMs": 15000
       }

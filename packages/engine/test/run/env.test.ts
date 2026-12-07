@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildRunEnv } from '../../src/run/index.js';
+import { buildCommandEnv, buildRunEnv } from '../../src/run/index.js';
 import type { Recipe } from '../../src/run/index.js';
 import { makeTempDir } from '../helpers/git.js';
 import { writeFiles } from '../helpers/run.js';
@@ -115,5 +115,16 @@ describe('buildRunEnv', () => {
     expect(env.EXTRA).toBe('yes');
     expect(env.APP_PORT).toBe('5555');
     expect(env.PORT).toBeUndefined();
+  });
+});
+
+describe('buildCommandEnv', () => {
+  it('is the allowlist plus CI, NO_COLOR and FORCE_COLOR, with no port and no inherited secret', () => {
+    const { runDir, appRoot } = setup({ '.env.example': 'API_KEY=\nNO_COLOR=0\n', '.env': 'REAL=secret\n' });
+    const env = buildCommandEnv({ base: { PATH: '/bin', GITHUB_TOKEN: 'ghp_x', HOME: '/Users/a' }, runDir, appRoot, memoryLimitMb: 256 });
+    expect(env).toMatchObject({ PATH: '/bin', CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', HOME: join(runDir, 'home'), NODE_OPTIONS: '--max-old-space-size=256', API_KEY: 'riron-fake-api_key' });
+    expect(Object.keys(env)).not.toContain('PORT');
+    expect(Object.keys(env)).not.toContain('GITHUB_TOKEN');
+    expect(Object.keys(env)).not.toContain('REAL'); // .env is never read
   });
 });

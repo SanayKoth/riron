@@ -9,7 +9,8 @@
     "notes": "bin/notes.js"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test --test-timeout=10000"
   },
   "dependencies": {
     "fastify": "5.12.8"

@@ -67,7 +67,8 @@ describe('eval CLI', () => {
     expect(stdout).toContain('suspected precision: 1/2 = 50.0 %');
     expect(stdout).toContain('suspected false positives per 100 inspections: 1 / 3 = 33.3 (completed clean runs: 2)');
     expect(stdout).toContain('clean cases only: 1 / 2 = 50.0 (completed clean runs: 2)');
-    expect(stdout).toContain('planted-bug recall: 1/2 = 50.0 %');
+    expect(stdout).toContain('planted-bug recall (checks off): 1/2 = 50.0 %');
+    expect(stdout).toContain('planted-bug recall, probe-only: 1/2 = 50.0 %');
     expect(stdout).toContain('could-not-verify rate over all runs: 1/4 = 25.0 %');
     expect(stdout).toContain('confirmed precision: n/a: no confirmed findings until the gate (Task 10)');
   });
@@ -75,9 +76,10 @@ describe('eval CLI', () => {
   it('eval:score --json prints the score as JSON', async () => {
     const { code, stdout } = await runCli(['score', writeResults(), '--json'], makeTempDir('riron-home-'));
     expect(code).toBe(0);
-    const parsed = JSON.parse(stdout) as { precision: { numerator: number; denominator: number }; recall: { percent: number } };
+    const parsed = JSON.parse(stdout) as { precision: { numerator: number; denominator: number }; recall: { percent: number }; recallProbeOnly: { numerator: number; denominator: number; percent: number } };
     expect(parsed.precision).toMatchObject({ numerator: 1, denominator: 2 });
     expect(parsed.recall.percent).toBe(50);
+    expect(parsed.recallProbeOnly).toMatchObject({ numerator: 1, denominator: 2, percent: 50 }); // both figures are in the JSON
   });
 
   it.each([

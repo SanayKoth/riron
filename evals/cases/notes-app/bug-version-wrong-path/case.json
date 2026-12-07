@@ -15,6 +15,11 @@
             "--version"
           ]
         }
+      },
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the app's own strict test suite covers this behaviour"
       }
     ]
   },

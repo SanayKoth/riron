@@ -4,6 +4,8 @@ import { writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
+import { awakeTimer } from './awake-timer.js';
+import type { AwakeTimer, AwakeTimerOptions } from './awake-timer.js';
 import { buildRunEnv } from './env.js';
 import { LogBuffer } from './log-buffer.js';
 import { TreeTracker, killTree, listListeningPorts, listProcesses } from './process.js';
@@ -40,6 +42,8 @@ export interface StartResult {
   reason?: string;
   /** TCP ports the app's process tree listened on when this result was produced. */
   listeningPorts: number[];
+  /** Time the machine was suspended (asleep) while the app started; only present when above 0. It is not counted against the start timeout. */
+  suspendedMs?: number;
 }
 
 export type EndReason =
@@ -54,6 +58,8 @@ export interface EndInfo {
   /** Pids still alive after the tree kill (normally empty). */
   leftoverPids: number[];
   warnings: string[];
+  /** Time the machine was suspended (asleep) while the app ran; only present when above 0. It is not counted against `maxRunMs`. */
+  suspendedMs?: number;
 }
 
 export interface AppHandle {
@@ -80,6 +86,8 @@ export interface StartAppOptions {
   baseEnv?: NodeJS.ProcessEnv;
   /** Aborting during startup stops the run (reported as `exited`). */
   signal?: AbortSignal;
+  /** Test hooks for the clock behind the start timeout and the run's time limit (see `awakeTimer`). */
+  clock?: AwakeTimerOptions;
 }
 
 const HTTP_POLL_MS = 250;
@@ -304,6 +312,7 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   });
   const timers: NodeJS.Timeout[] = [flushTimer];
 
+  let maxRun: AwakeTimer | undefined;
   const finish = (reason: EndReason): Promise<EndInfo> => {
     if (!finished) {
       finished = true;
@@ -312,6 +321,12 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
       void (async () => {
         for (const timer of timers) clearInterval(timer);
         const extraWarnings: string[] = [];
+        maxRun?.elapsedMs(); // sees a sleep that happened since the last tick
+        maxRun?.cancel();
+        const runSuspendedMs = Math.round(maxRun?.suspendedMs() ?? 0);
+        if (runSuspendedMs > 0) {
+          extraWarnings.push(`the machine was suspended for about ${Math.round(runSuspendedMs / 1000)} s while the app ran; that time is not counted against the run's time limit`);
+        }
         let leftoverPids: number[] = [];
         try {
           const killed = await killTree({ tracker });
@@ -328,7 +343,7 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
         } catch (error) {
           extraWarnings.push(`removing the run folder failed: ${(error as Error).message}`);
         }
-        resolveEnd({ reason, leftoverPids, warnings: extraWarnings });
+        resolveEnd({ reason, leftoverPids, warnings: extraWarnings, ...(runSuspendedMs > 0 ? { suspendedMs: runSuspendedMs } : {}) });
       })();
     }
     return ended;
@@ -355,12 +370,13 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
     }
   };
   timers.push(setInterval(() => void poll(), MEMORY_POLL_MS));
-  const maxRunTimer = setTimeout(() => void finish({ kind: 'time-limit' }), recipe.maxRunMs);
+  // Both limits are measured in time the machine was awake: a plain setTimeout fires on wake as if the whole sleep had been spent running.
+  maxRun = awakeTimer(recipe.maxRunMs, () => void finish({ kind: 'time-limit' }), options.clock);
   const onAbort = (): void => void finish({ kind: 'stopped' });
   options.signal?.addEventListener('abort', onAbort, { once: true });
   if (options.signal?.aborted) onAbort();
   ended.then(() => {
-    clearTimeout(maxRunTimer);
+    maxRun?.cancel();
     options.signal?.removeEventListener('abort', onAbort);
   });
 
@@ -408,9 +424,9 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
     }
     return new Promise<never>(() => undefined); // aborted: never "ready"
   })();
-  let startTimer: NodeJS.Timeout | undefined;
+  let startTimer: AwakeTimer | undefined;
   const startTimeout = new Promise<'timeout'>((resolveTimeout) => {
-    startTimer = setTimeout(() => resolveTimeout('timeout'), recipe.startTimeoutMs);
+    startTimer = awakeTimer(recipe.startTimeoutMs, () => resolveTimeout('timeout'), options.clock);
   });
   const outcome = await Promise.race([
     readyPromise,
@@ -418,7 +434,12 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
     startTimeout,
   ]);
   stopPolling.abort();
-  clearTimeout(startTimer);
+  startTimer?.elapsedMs(); // sees a sleep that happened since the last tick
+  startTimer?.cancel();
+  const startSuspendedMs = Math.round(startTimer?.suspendedMs() ?? 0);
+  if (startSuspendedMs > 0) {
+    warnings.push(`the machine was suspended for about ${Math.round(startSuspendedMs / 1000)} s while the app started; that time is not counted against the start timeout`);
+  }
 
   const handleFor = (result: StartResult): AppHandle => ({
     result,
@@ -433,6 +454,7 @@ async function startAttempt(options: StartAppOptions): Promise<AppHandle> {
   const build = (status: StartStatus, extra: Partial<StartResult> = {}): StartResult => ({
     ...failedResult(status, runId, port, startedAt, log.tailText(), warnings),
     listeningPorts: [...listeningPorts],
+    ...(startSuspendedMs > 0 ? { suspendedMs: startSuspendedMs } : {}),
     ...extra,
   });
 

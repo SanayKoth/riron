@@ -72,6 +72,11 @@ export function findingMatches(expected: ExpectedFinding, finding: RunFinding): 
     return expected.probe !== undefined && finding.probe !== undefined && probeMatches(expected.probe, finding.probe);
   }
   if (expected.kind !== finding.kind) return false;
+  if (expected.kind === 'check-regression') {
+    if (expected.check !== undefined && finding.checks?.includes(expected.check) !== true) return false;
+    // A test name is matched against the failing tests the finding lists (`<file>::<full name>`).
+    return expected.test === undefined || (finding.items ?? []).some((item) => item.slice(item.indexOf('::') + 2) === expected.test);
+  }
   if (expected.probe === undefined) return finding.probe === undefined;
   return probeMatches(expected.probe, finding.probe);
 }
@@ -93,21 +98,29 @@ export interface RunScore {
   type: 'bug' | 'clean';
   status: CaseRun['status'];
   outcome: RunOutcome;
-  /** A completed inspection: the report status is `compared` or `new-version-fails-to-start`. */
+  /** A completed inspection: the report status is `compared`, `new-version-fails-to-start` or `skipped` (documentation only). */
   completed: boolean;
   findings: ScoredFinding[];
   validFindings: number;
   invalidFindings: number;
   tags?: CaseTags;
   reason?: string;
+  /** Bugs only, with fast checks on: which stage gave a valid finding. */
+  stage?: Stage;
+  /** Bugs only: a valid probe or start finding (not a check-regression), with or without the fast checks. */
+  probeCaught?: boolean;
+  /** The signals the case expects, and which of them the report did not carry. */
+  signals?: { expected: string[]; missing: string[] };
 }
+
+export type Stage = 'probes' | 'checks' | 'both' | 'neither';
 
 function describeFindingProbe(finding: RunFinding): string {
   return finding.probe?.description ?? '(no probe)';
 }
 
 export function scoreRun(run: CaseRun, testCase: EvalCase): RunScore {
-  const completed = run.status === 'compared' || run.status === 'new-version-fails-to-start';
+  const completed = run.status === 'compared' || run.status === 'new-version-fails-to-start' || run.status === 'skipped';
   const expectedFindings = testCase.type === 'bug' ? (testCase.expect.findings ?? []) : [];
   const alsoValid = testCase.type === 'bug' ? testCase.expect.alsoValid : undefined;
 
@@ -134,6 +147,24 @@ export function scoreRun(run: CaseRun, testCase: EvalCase): RunScore {
   }
 
   const validFindings = findings.filter((finding) => finding.valid).length;
+  let stage: Stage | undefined;
+  let probeCaught: boolean | undefined;
+  if (testCase.type === 'bug') {
+    const isValid = (finding: RunFinding): boolean =>
+      expectedFindings.some((entry) => findingMatches(entry, finding)) ||
+      alsoValid === 'any' ||
+      (Array.isArray(alsoValid) && alsoValid.some((entry) => findingMatches(entry, finding)));
+    // When the checks skipped the probe stage, the probe findings come from the shadow run of the probe stage alone.
+    const probeFindings = (run.probeShadow?.findings ?? run.findings).filter((finding) => finding.kind !== 'check-regression');
+    const probes = probeFindings.some(isValid);
+    probeCaught = probes;
+    if (run.checks !== undefined) {
+      const checks = run.findings.some((finding) => finding.kind === 'check-regression' && isValid(finding));
+      stage = probes && checks ? 'both' : probes ? 'probes' : checks ? 'checks' : 'neither';
+    }
+  }
+  const expectedSignals = testCase.expect.signals ?? [];
+  const carried = new Set(run.checks?.signals ?? []);
   return {
     caseId: run.caseId,
     repeat: run.repeat,
@@ -145,7 +176,12 @@ export function scoreRun(run: CaseRun, testCase: EvalCase): RunScore {
     validFindings,
     invalidFindings: findings.length - validFindings,
     ...(testCase.tags === undefined ? {} : { tags: testCase.tags }),
+    ...(stage === undefined ? {} : { stage }),
+    ...(probeCaught === undefined ? {} : { probeCaught }),
     ...(run.reason === undefined ? {} : { reason: run.reason }),
+    ...(expectedSignals.length === 0
+      ? {}
+      : { signals: { expected: [...expectedSignals], missing: expectedSignals.filter((name) => !carried.has(name)) } }),
   };
 }
 
@@ -170,6 +206,39 @@ export interface InconsistentCase {
   outcomes: RunOutcome[];
 }
 
+export interface Spread {
+  median: number;
+  max: number;
+}
+
+export interface PerCheckScore {
+  /** Case runs in which this check was compared (not absent). */
+  runs: number;
+  /** Time of the check on the new version (all runs where it ran). */
+  nextMs: Spread | null;
+  /** Time of the check on the reference, over the runs where it was not served from the cache. */
+  referenceMs: Spread | null;
+  verdicts: Record<string, number>;
+}
+
+/** The numbers for the fast checks (absent when the run had them off). */
+export interface ChecksScore {
+  /** Case runs whose fast checks ran. */
+  runs: number;
+  /** Case runs that skipped them (documentation-only change). */
+  skipped: number;
+  /** From the start of the inspection to the result of the fast checks. */
+  latencyMs: Spread | null;
+  /** Reference check results served from the cache, over all needed. */
+  cache: Ratio;
+  perCheck: Record<string, PerCheckScore>;
+  /** Bug case ids by the stage that gave a valid finding (repeats are listed once per run). */
+  byStage: Record<Stage, string[]>;
+  /** Expected signals found over expected signals. */
+  signals: Ratio;
+  missingSignals: { caseId: string; repeat: number; signal: string }[];
+}
+
 export interface Score {
   corpusVersion: string;
   runs: number;
@@ -181,11 +250,69 @@ export interface Score {
   precision: Ratio;
   falsePositivesPer100: Rate;
   falsePositivesPer100CleanOnly: Rate;
+  /** Planted-bug recall with the fast checks: the headline v1 figure. */
   recall: Ratio;
+  /** The same denominator, counting only bugs with a valid probe or start finding (what a project with no tests gets). */
+  recallProbeOnly: Ratio;
   recallBy: Record<TagName, Record<string, Ratio>>;
   confirmed: { precision: string; falsePositivesPer100: string };
   inconsistent: InconsistentCase[];
+  checks?: ChecksScore;
   runScores: RunScore[];
+}
+
+function spread(values: readonly number[]): Spread | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? (sorted[mid] as number) : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
+  return { median: Math.round(median), max: Math.round(sorted[sorted.length - 1] as number) };
+}
+
+/** Pure: the fast-check numbers over the runs that have a `checks` record; undefined when none do. */
+export function scoreChecks(results: Pick<RunResults, 'runs'>, runScores: readonly RunScore[]): ChecksScore | undefined {
+  const withChecks = results.runs.filter((run) => run.checks !== undefined);
+  if (withChecks.length === 0) return undefined;
+  const ran = withChecks.filter((run) => run.checks?.status === 'ran');
+  let hits = 0;
+  let needed = 0;
+  const times = new Map<string, { next: number[]; reference: number[]; verdicts: Record<string, number>; runs: number }>();
+  for (const run of ran) {
+    hits += run.checks?.cache.hits ?? 0;
+    needed += run.checks?.cache.needed ?? 0;
+    for (const check of run.checks?.perCheck ?? []) {
+      if (check.verdict === 'absent') continue;
+      const entry = times.get(check.id) ?? { next: [], reference: [], verdicts: {}, runs: 0 };
+      entry.runs += 1;
+      entry.verdicts[check.verdict] = (entry.verdicts[check.verdict] ?? 0) + 1;
+      if (check.nextMs > 0) entry.next.push(check.nextMs);
+      if (!check.referenceCached && check.referenceMs > 0) entry.reference.push(check.referenceMs);
+      times.set(check.id, entry);
+    }
+  }
+  const perCheck: Record<string, PerCheckScore> = {};
+  for (const [id, entry] of [...times].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    perCheck[id] = { runs: entry.runs, nextMs: spread(entry.next), referenceMs: spread(entry.reference), verdicts: entry.verdicts };
+  }
+  let expectedSignals = 0;
+  const missingSignals: ChecksScore['missingSignals'] = [];
+  for (const run of runScores) {
+    if (run.signals === undefined) continue;
+    expectedSignals += run.signals.expected.length;
+    for (const signal of run.signals.missing) missingSignals.push({ caseId: run.caseId, repeat: run.repeat, signal });
+  }
+  const byStage: Record<Stage, string[]> = { probes: [], checks: [], both: [], neither: [] };
+  for (const run of runScores) if (run.stage !== undefined) byStage[run.stage].push(run.caseId);
+  return {
+    runs: ran.length,
+    byStage,
+    skipped: withChecks.filter((run) => run.checks?.status === 'skipped').length,
+    latencyMs: spread(ran.map((run) => run.checks?.latencyMs ?? 0)),
+    cache: ratio(hits, needed),
+    perCheck,
+    signals: ratio(expectedSignals - missingSignals.length, expectedSignals),
+    missingSignals,
+  };
 }
 
 function ratio(numerator: number, denominator: number): Ratio {
@@ -239,6 +366,7 @@ export function score(results: Pick<RunResults, 'runs' | 'corpusVersion'>, corpu
     .map(([caseId, list]) => ({ caseId, outcomes: list }));
 
   const repeats = Math.max(0, ...results.runs.map((run) => run.repeat));
+  const checks = scoreChecks(results, runScores);
   return {
     corpusVersion: results.corpusVersion,
     runs: runScores.length,
@@ -251,9 +379,11 @@ export function score(results: Pick<RunResults, 'runs' | 'corpusVersion'>, corpu
     falsePositivesPer100: rate(invalidFindings, completed.length),
     falsePositivesPer100CleanOnly: rate(invalidOnClean, completedClean.length),
     recall: ratio(caught(bugRuns), bugRuns.length),
+    recallProbeOnly: ratio(bugRuns.filter((run) => run.probeCaught === true).length, bugRuns.length),
     recallBy,
     confirmed: { precision: CONFIRMED_NOT_AVAILABLE, falsePositivesPer100: CONFIRMED_NOT_AVAILABLE },
     inconsistent,
+    ...(checks === undefined ? {} : { checks }),
     runScores,
   };
 }
@@ -312,7 +442,8 @@ export function formatSummary(result: Score): string {
     `${formatRate('suspected false positives per 100 inspections', result.falsePositivesPer100, result.completedCleanRuns)} (beta target ${BETA_TARGETS.falsePositivesPer100}; the plan's target is for confirmed findings, shown for reference)`,
   );
   out(formatRate('suspected false positives per 100 inspections, clean cases only', result.falsePositivesPer100CleanOnly, result.completedCleanRuns));
-  out(`${formatRatio('planted-bug recall:', result.recall)} (beta target ${BETA_TARGETS.recall})`);
+  out(`${formatRatio(result.checks === undefined ? 'planted-bug recall (checks off):' : 'planted-bug recall, with checks:', result.recall)} (beta target ${BETA_TARGETS.recall})`);
+  out(`${formatRatio('planted-bug recall, probe-only:', result.recallProbeOnly)} (what a project with no tests gets)`);
   out(`confirmed precision: ${result.confirmed.precision}`);
   out(`confirmed false positives per 100 inspections: ${result.confirmed.falsePositivesPer100}`);
   for (const name of TAG_NAMES) {
@@ -329,6 +460,28 @@ export function formatSummary(result: Score): string {
   } else if (result.repeats > 1) {
     out();
     out('inconsistent cases: none');
+  }
+  if (result.checks !== undefined) {
+    const { checks } = result;
+    out();
+    out(`fast checks: ran in ${checks.runs} case runs, skipped (documentation only) in ${checks.skipped}`);
+    const latency = checks.latencyMs;
+    out(`fast-check latency (start of the inspection to the check result): ${latency === null ? 'n/a' : `median ${(latency.median / 1000).toFixed(1)} s, max ${(latency.max / 1000).toFixed(1)} s`} (beta target 90 s, launch target 60 s)`);
+    out(formatRatio('reference check results served from the cache:', checks.cache));
+    out(formatRatio('expected test-weakening signals reported:', checks.signals));
+    for (const missing of checks.missingSignals) out(`  missing signal "${missing.signal}": ${missing.caseId}${result.repeats > 1 ? ` #${missing.repeat}` : ''}`);
+    out('recall by stage (a valid probe or start finding; a valid check-regression; on bug cases):');
+    const stageNames: [keyof ChecksScore['byStage'], string][] = [['probes', 'caught by probes only'], ['checks', 'caught by checks only'], ['both', 'caught by both'], ['neither', 'caught by neither']];
+    for (const [stage, label] of stageNames) {
+      const ids = checks.byStage[stage];
+      out(`  ${label}: ${ids.length}${ids.length === 0 ? '' : ` (${ids.join(', ')})`}`);
+    }
+    out('per check (time on the new version; time on the reference when it was not cached):');
+    for (const [id, entry] of Object.entries(checks.perCheck)) {
+      const fmt = (value: Spread | null): string => (value === null ? 'n/a' : `median ${(value.median / 1000).toFixed(1)} s, max ${(value.max / 1000).toFixed(1)} s`);
+      const verdicts = Object.entries(entry.verdicts).map(([name, count]) => `${name} ${count}`).join(', ');
+      out(`  ${id.padEnd(10)} ${entry.runs} runs; new: ${fmt(entry.nextMs)}; reference: ${fmt(entry.referenceMs)}; ${verdicts}`);
+    }
   }
   out();
   out('cases (false positives and missed bugs first):');

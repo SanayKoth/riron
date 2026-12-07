@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-refactor-tests-green",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "titleCase and wordCount share a small helper. Behaviour is the same and every test still passes.",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}

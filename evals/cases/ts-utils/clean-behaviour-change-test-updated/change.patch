@@ -1,0 +1,28 @@
+diff --git a/src/strings.ts b/src/strings.ts
+index 81e886e..a986815 100644
+--- a/src/strings.ts
++++ b/src/strings.ts
+@@ -20,7 +20,7 @@ export function titleCase(text: string): string {
+ /** Cuts the text to at most `max` characters, ending in an ellipsis when it was cut. */
+ export function truncate(text: string, max: number): string {
+   if (text.length <= max) return text;
+-  return `${text.slice(0, Math.max(0, max - 1))}…`;
++  return `${text.slice(0, Math.max(0, max - 3))}...`;
+ }
+ 
+ export function wordCount(text: string): number {
+diff --git a/test/strings.test.ts b/test/strings.test.ts
+index a9798e3..f6229de 100644
+--- a/test/strings.test.ts
++++ b/test/strings.test.ts
+@@ -26,8 +26,8 @@ describe('truncate', () => {
+     expect(truncate('short', 10)).toBe('short');
+   });
+ 
+-  it('cuts long text and ends it with an ellipsis', () => {
+-    expect(truncate('a long sentence', 8)).toBe('a long …');
++  it('cuts long text and ends it with three dots', () => {
++    expect(truncate('a long sentence', 8)).toBe('a lon...');
+   });
+ });
+ 

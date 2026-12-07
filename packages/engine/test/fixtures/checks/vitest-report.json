@@ -1,0 +1,92 @@
+{
+ "numTotalTestSuites": 3,
+ "numPassedTestSuites": 0,
+ "numFailedTestSuites": 3,
+ "numPendingTestSuites": 0,
+ "numTotalTests": 5,
+ "numPassedTests": 1,
+ "numFailedTests": 2,
+ "numPendingTests": 1,
+ "numTodoTests": 1,
+ "snapshot": {
+  "added": 0,
+  "failure": false,
+  "filesAdded": 0,
+  "filesRemoved": 0,
+  "filesRemovedList": [],
+  "filesUnmatched": 1,
+  "filesUpdated": 0,
+  "matched": 0,
+  "total": 1,
+  "unchecked": 0,
+  "uncheckedKeysByFile": [],
+  "unmatched": 1,
+  "updated": 0,
+  "didUpdate": false
+ },
+ "success": false,
+ "testResults": [
+  {
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "add"
+     ],
+     "fullName": "add adds",
+     "status": "passed",
+     "title": "adds",
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "add"
+     ],
+     "fullName": "add fails",
+     "status": "failed",
+     "title": "fails",
+     "failureMessages": [
+      "AssertionError: expected 3 to be 4 // Object.is equality\n    at /proj/src/a.test.ts:5:41\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3397:10)\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20"
+     ]
+    },
+    {
+     "ancestorTitles": [
+      "add"
+     ],
+     "fullName": "add skipped",
+     "status": "skipped",
+     "title": "skipped",
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "add"
+     ],
+     "fullName": "add todo thing",
+     "status": "todo",
+     "title": "todo thing",
+     "failureMessages": []
+    },
+    {
+     "ancestorTitles": [
+      "add"
+     ],
+     "fullName": "add snap",
+     "status": "failed",
+     "title": "snap",
+     "failureMessages": [
+      "Error: Snapshot `add > snap 1` mismatched\n    at assertMatchResult (file:///proj/node_modules/vitest/dist/chunks/index.D5jWOaqm.js:7761:23)\n    at Proxy.<anonymous> (file:///proj/node_modules/vitest/dist/chunks/index.D5jWOaqm.js:7611:10)\n    at Proxy.<anonymous> (file:///proj/node_modules/vitest/dist/chunks/index.D5jWOaqm.js:1659:14)\n    at Proxy.methodWrapper (file:///proj/node_modules/chai/index.js:1737:25)\n    at /proj/src/a.test.ts:8:40\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35\n    at file:///proj/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26"
+     ]
+    }
+   ],
+   "status": "failed",
+   "message": "",
+   "name": "/proj/src/a.test.ts"
+  },
+  {
+   "assertionResults": [],
+   "status": "failed",
+   "message": "Cannot find module './nonexistent' imported from /proj/src/b.test.ts",
+   "name": "/proj/src/b.test.ts"
+  }
+ ]
+}

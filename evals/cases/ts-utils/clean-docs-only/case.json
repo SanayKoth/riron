@@ -1,0 +1,9 @@
+{
+  "id": "ts-utils/clean-docs-only",
+  "app": "ts-utils",
+  "type": "clean",
+  "description": "Only README.md changes: Riron skips the fast checks and the probes (documentation-only change).",
+  "expect": {
+    "outcome": "no-finding"
+  }
+}
