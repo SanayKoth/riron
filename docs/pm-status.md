@@ -52,21 +52,21 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 
 **Rule:** every later task that touches the engine reruns the corpus (`pnpm run eval` in `packages/engine`) and compares against this baseline per case: outcome, findings, and each probe's verdict. Any difference is explained in that task's review before it is accepted. When an accepted change moves the numbers on purpose, a clean run on its commit becomes the new baseline and the old one moves to the history table.
 
-**Current baseline (single, set 2026-12-09 after Task 7c): corpus v1, engine `5f7b5af`.** Task 7c changed only the probe-only precision line and two cases' probe verdicts. Everything else below is as set after Task 7 (`8aa1778`) and was re-checked per case on `5f7b5af`.
+**Current baseline (single, set 2026-12-10 after Task 7d): corpus v1 with 60 cases, engine `98879a1`.** Task 7d added 3 dependency-change cases (`todo-api/clean-add-dependency`, `todo-api/bug-add-dependency-breaks-route`, `notes-app/clean-dependency-not-installed`); the 57 earlier cases are unchanged per case. Figures not mentioned below are as set after Task 7 (`8aa1778`) and were re-checked per case.
 
 | Field | Value |
 |---|---|
-| Engine commit | `5f7b5af` (clean tree); previously `8aa1778` |
-| Corpus | v1 (3 apps, 57 cases: 27 bugs, 30 clean including 3 baselines). `todo-api` and `notes-app` carry `node:test` suites **written blind to the planted bugs** (67 and 70 tests; a separate subagent saw only copies of the apps, checked from its tool log), but by us. For comparison, the earlier bug-aware suites also caught 20/20 v0 bugs. `ts-utils` is TypeScript 5.9 with Vitest |
+| Engine commit | `98879a1` (clean tree); previously `5f7b5af`, `8aa1778` |
+| Corpus | v1 (3 apps, 60 cases: 28 bugs, 32 clean including 3 baselines; 3 of them are dependency-change cases). `todo-api` and `notes-app` carry `node:test` suites **written blind to the planted bugs** (67 and 70 tests; a separate subagent saw only copies of the apps, checked from its tool log), but by us. For comparison, the earlier bug-aware suites also caught 20/20 v0 bugs. `ts-utils` is TypeScript 5.9 with Vitest |
 | Machine | Sanay's MacBook Air, Node v24.22.3, every run under `caffeinate -i` |
-| Results | v1: `20261210T024123Z-81f3d0a3` (clean `5f7b5af`), plus `20261210T020722Z-6a75e40e` and `20261210T021545Z-6c025c69` (same code before the commit). v0 `--no-checks`: `20261210T023248Z-89267e08` (clean), identical to `20261210T015903Z-f0f7a6ea`. Task 7 baseline runs (`8aa1778`): v1 `20261207T015439Z-945a9b4d`, v0 `20261207T014636Z-f6f9e041`. All pinned |
-| **Recall with checks** (headline) | **23/27 = 85.2 %** (beta target 40 %) |
-| Suspected precision with checks | 23/23 = 100 % (beta target 50 %) |
-| **Recall, probe-only** (what a project with no tests gets; v0 `--no-checks`) | **13/27 = 48.1 %. The figure Task 8 must raise** |
+| Results | v1: `20261210T233938Z-a006602f` (clean `98879a1`), plus `20261210T041928Z-3f84b31f` and `20261210T042748Z-f9ed1fcd` (same code before the commit). v0 `--no-checks`: `20261210T233122Z-51af70a6` (clean), identical to `20261210T041113Z-9e150a62`. Earlier baselines: `5f7b5af` (v1 `20261210T024123Z-81f3d0a3`, v0 `20261210T023248Z-89267e08`), `8aa1778` (v1 `20261207T015439Z-945a9b4d`, v0 `20261207T014636Z-f6f9e041`). All pinned |
+| **Recall with checks** (headline) | **24/28 = 85.7 %** (beta target 40 %); 23/27 before the dependency cases |
+| Suspected precision with checks | 24/24 = 100 % (beta target 50 %) |
+| **Recall, probe-only** (what a project with no tests gets; v0 `--no-checks`) | **13/28 = 46.4 %. The figure Task 8 must raise.** The new dependency bug is catchable only by the fast checks (probes can't run on dependency-change turns) |
 | **Precision, probe-only** | **15/15 = 100 %, 0 invalid** (Task 7c). It was 17/23 at `8aa1778`: 6 invalid crash knock-ons in `ts-utils/bug-renamed-status-property`, now one finding after a restart. `todo-api/bug-post-unhandled-rejection` lost 2 knock-ons that were valid only through `alsoValid: "any"` (the accepted exception) |
 | Suspected false positives on clean cases | 0/30, with checks and probe-only |
-| Could-not-verify | 0/57 |
-| Outcomes | with checks: caught 23, missed 4, ok 30. Probe-only: caught 13, change-only 5, missed 9, ok 30 |
+| Could-not-verify | with checks 2/60: `todo-api/clean-add-dependency` (checks ran and passed; app behaviour not checked; the checks-only line counts it) and `notes-app/clean-dependency-not-installed` (expected). Probe-only 3/60 (the 3 dependency cases) |
+| Outcomes | with checks: caught 24, missed 4, ok 30, could-not-verify 2. Probe-only: caught 13, change-only 5, missed 9, ok 30, could-not-verify 3 |
 | Fast checks | latency median 3.3 to 4.1 s, max 36 to 37 s (`todo-api/bug-logger-drops-next`, killed at the 30 s adaptive limit); reference results from the cache 79/84 |
 | Recall by stage | probes only 0, checks only 10, both 13, neither 4 (the four `ts-utils` bugs the fast checks miss by design) |
 | Run time | v1 about 8 to 9 minutes; v0 `--no-checks` about 190 s |
@@ -97,7 +97,8 @@ Notes for reading it:
 | 2026-12-02 | `e3da626` (Tasks 6b and 6c) | `20261203T031327Z-93f08f5e` | 11/20 | 15/15 | 0/42 | Baseline for corpus v0 until 2026-12-06. Identical per case to the 6c verification run |
 | 2026-12-03 | `d541440` (Task 6d with Revisions 1 and 2) | `20261203T155153Z-8ba4a14a`, `20261203T230712Z-913f589c` | 11/20 | 15/15 | 0/42 | Matches the current baseline per case (outcomes, findings, probe verdicts), so the baseline stays `e3da626`. A Revision 1 run (`20261203T160740Z-fb2ad0aa`) differed in 2 cases (a start timeout, and a CLI probe timeout counted as a false positive); first put down to load, found on 2026-12-06 to be the Mac's idle sleep; it's not counted |
 | 2026-12-06 | `8aa1778` (Task 7, Revisions 1 to 3) | `20261207T015439Z-945a9b4d` (v1), `20261207T014636Z-f6f9e041` (v0 `--no-checks`) | 23/27 with checks; 13/27 probe-only | 23/23; 17/23 probe-only | 0/57 | Baseline until 2026-12-09; corpus v1 (57 cases). The 42 v0 cases are unchanged per case under `--no-checks`. Earlier Task 7 runs are not counted: bug-aware suites, and runs that spanned Mac sleep |
-| **2026-12-09** | **`5f7b5af` (Task 7c)** | **`20261210T024123Z-81f3d0a3` (v1), `20261210T023248Z-89267e08` (v0 `--no-checks`)** | **23/27 with checks; 13/27 probe-only** | **23/23; 15/15 probe-only** | **0/57** | **Current baseline.** v0: `ts-utils/bug-renamed-status-property` 7 findings → 1 and `todo-api/bug-post-unhandled-rejection` 3 → 1 (the accepted exception); their later probes `new-failure` → `same` after a restart; every other case identical. v1 identical per case |
+| 2026-12-09 | `5f7b5af` (Task 7c) | `20261210T024123Z-81f3d0a3` (v1), `20261210T023248Z-89267e08` (v0 `--no-checks`) | 23/27 with checks; 13/27 probe-only | 23/23; 15/15 probe-only | 0/57 | Baseline until 2026-12-10. v0: `ts-utils/bug-renamed-status-property` 7 findings → 1 and `todo-api/bug-post-unhandled-rejection` 3 → 1 (the accepted exception); their later probes `new-failure` → `same` after a restart; every other case identical. v1 identical per case |
+| **2026-12-10** | **`98879a1` (Task 7d)** | **`20261210T233938Z-a006602f` (v1), `20261210T233122Z-51af70a6` (v0 `--no-checks`)** | **24/28 with checks; 13/28 probe-only** | **24/24; 15/15 probe-only** | **0/60** | **Current baseline; corpus v1 with 60 cases.** The 57 earlier cases are unchanged per case both ways; the 3 dependency cases meet their stated expectations (0 mismatches) |
 
 ## Backlog
 
