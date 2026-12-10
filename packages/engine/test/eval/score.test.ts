@@ -212,6 +212,14 @@ describe('scoring', () => {
     expect(scoreRun(run('app/bug-b', 'new-version-fails-to-start', []), bugB).outcome).toBe('missed');
   });
 
+  it('not-run is neither a change nor a finding: a bug stays missed, a clean case stays ok', () => {
+    const notRun: RunVerdict = { probeId: 'p', probe: http('GET', '/b'), verdict: 'not-run' };
+    expect(scoreRun(run('app/bug-b', 'compared', [], [notRun]), bugB).outcome).toBe('missed');
+    const scored = scoreRun(run('app/clean-x', 'compared', [], [notRun]), clean('app/clean-x'));
+    expect(scored.outcome).toBe('ok');
+    expect(scored.findings).toEqual([]);
+  });
+
   it('a new-version-fails-to-start entry matches a finding without a probe', () => {
     const startup = bug('app/bug-s', [{ kind: 'new-version-fails-to-start' }], TAGS({ category: 'startup', layer: 'startup', probeType: 'startup' }));
     const scored = scoreRun(run('app/bug-s', 'new-version-fails-to-start', [finding('new-version-fails-to-start')]), startup);

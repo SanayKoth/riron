@@ -1,6 +1,6 @@
 # Riron PM status
 
-Last updated: 2026-12-06. Read this first when picking up the project. Keep this date current on every edit.
+Last updated: 2026-12-09. Read this first when picking up the project. Keep this date current on every edit.
 
 Status meanings: **Planned** · **Next** · **In progress** · **Implemented** (code written) · **Tested** (automated tests pass, run in-session) · **Verified** (checked by hand) · **Committed**.
 
@@ -40,7 +40,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | 6c | Persistent per-project object store, no alternates; `.git` byte-identical including timestamps; test hygiene (`docs/tasks/task-06c.md`) | Accepted; Verified 2026-12-02; committed `e3da626` together with 6b/6c, pushed (approved 2026-12-02) | Capture never consults the repository's objects; whole git common dir identical in content and mtimes; store capped and safe under concurrent captures |
 | 6d | Retention for snapshot and reference exports, and eval results (`docs/tasks/task-06d.md`; before Task 7) | Accepted; Verified 2026-12-03 (Revisions 1 and 2); committed `d541440`, pushed (approved 2026-12-03) | Today nothing removes complete exports in `<home>/snapshots/<project>/<treeId>/` (only incomplete ones), and `<home>/evals/` has no retention either. Keep the newest N per project, never one in use, under the same disk floor |
 | 7 | Fast checks and reference cache (`docs/tasks/task-07.md`) | Accepted; Verified 2026-12-06 (Revisions 1 to 3); committed `8aa1778`, pushed (approved 2026-12-06) | Project scripts (build, typecheck, lint, test) on reference and new version in run copies; per-diagnostic and per-test comparison; reference results cached by tree id; `check-regression` findings skip probes; awake-time limits and sleep re-runs; corpus v1 with blind suites |
-| 7c | Restart after a crash; no knock-on findings (`docs/tasks/task-07c.md`) | Spec drafted 2026-12-06, for Sanay's review | Precision first: a crash is one finding; the new version restarts (at most 2 per inspection) and the remaining probes run; probes that can't run are `not-run`, never findings. Target: v0 `--no-checks` precision 23/23 |
+| 7c | Restart after a crash; no knock-on findings (`docs/tasks/task-07c.md`) | Verified 2026-12-09; waiting for commit approval | A crash is one finding; the new version and a fresh reference restart at the same probe (at most 2 restart points); probes that can't run are `not-run`, never findings. Probe-only precision 17/23 → 15/15 (0 invalid) |
 | 8 | Model gateway, intent and probe writing | Planned | Evaluation harness compares DeepSeek, gpt-oss-120b and a Qwen model on precision, recall and cost per inspection. Target about one combined model call per inspection. Dev free tiers only if they don't train on inputs; never send real user code to one that does |
 | 9 | Browser probes (Playwright) | Planned | Version-pinned browser by default |
 | 10 | Gate and reference policy | Planned | |
@@ -61,7 +61,7 @@ Other rules: never claim something was tested unless it ran in this session. Ask
 | **Recall with checks** (headline) | **23/27 = 85.2 %** (beta target 40 %) |
 | Suspected precision with checks | 23/23 = 100 % (beta target 50 %) |
 | **Recall, probe-only** (what a project with no tests gets; v0 `--no-checks`) | **13/27 = 48.1 %. The figure Task 8 must raise** |
-| **Precision, probe-only** | **17/23 = 73.9 %**: the 6 invalid findings are crash knock-ons in `ts-utils/bug-renamed-status-property` (the app ends on `GET /chunk`, and the 6 later probes each report `app-ended`). Task 7c's target is 23/23 |
+| **Precision, probe-only** | **17/23 = 73.9 %**: the 6 invalid findings are crash knock-ons in `ts-utils/bug-renamed-status-property` (the app ends on `GET /chunk`, and the 6 later probes each report `app-ended`). Task 7c's target is 100 % with no invalid finding (15/15 once the knock-ons are gone; "23/23", written here first, was my arithmetic slip) |
 | Suspected false positives on clean cases | 0/30, with checks and probe-only |
 | Could-not-verify | 0/57 |
 | Outcomes | with checks: caught 23, missed 4, ok 30. Probe-only: caught 13, change-only 5, missed 9, ok 30 |
@@ -545,6 +545,19 @@ Accepted: recall by stage uses a "probe shadow run" (when checks skip the probes
 | 8 | Leftovers | No stray app processes. Five `riron-repro-*` folders (228 KB each) in `$TMPDIR` from part A's hang repro on 2026-12-05, not from these runs |
 
 Runs pinned in `~/.riron/evals/pinned.txt`. `evals/README.md`: the apps' test script corrected to `node --test --test-timeout=10000`, with a note on the blind suites.
+
+## Task 7c review (2026-12-09)
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Diff | 8 `src` files (`probe/{run,compare,report,differential}.ts`, `cli/diff.ts`, `eval/{types,runner}.ts`), 6 test files, new `test/helpers/restart-fixture.ts`. No docs, corpus or `package.json` changes; no new dependency |
+| 2 | Code read | `restartLoop` in `differential.ts`: a restart point is a new start (fresh run copy, `probes.slice(next)`, `stopOnCrash`) followed by a fresh reference start that runs exactly the probes the new segment ran, both with reference-a's fixed paths; at most 2 points; cap, failed restart and failed reference restart make the rest `not-run`. `compareRun`: probes after a restart are compared with the fresh reference; noise still from the a/b pair; `not-run` decided before any comparison and never a finding. `stopOnCrash` is opt-in, so the reference runs keep the old behaviour (reference crashes out of scope) |
+| 3 | Subagent's own calls, accepted | Spec test 2 uses a 500 for the second bug (a changed body is only `changed`, not a finding); the reference restart starts after the new segment, so if it fails, the new segment (and any second crash in it) becomes `not-run`, while the first crash finding stays; probe shadow runs don't carry `restarts` (not scored) |
+| 4 | Hard-rule greps | No shell strings, `exec`, file writes or raw timers added in `src` |
+| 5 | Typecheck and tests twice (`caffeinate -i`) | Clean; 755/755 both times (542 + 213; 738 before, 17 new). No existing expectation changed |
+| 6 | v0 `--no-checks` `20261210T015903Z-f0f7a6ea` (196 s) vs baseline `20261207T014636Z-f6f9e041` | **Precision 15/15 = 100 %, 0 invalid** (was 17/23); recall 13/27 unchanged; 0/30 clean false positives. Two cases differ, both as expected: `ts-utils/bug-renamed-status-property` 7 findings → 1 (`GET /chunk`), its 6 later probes (4 HTTP, 2 bin) `new-failure` → `same` after one restart; `todo-api/bug-post-unhandled-rejection` (the accepted exception) 3 findings → 1, `DELETE` and `PATCH /todos/:id` → `same` after one restart. Every other case identical. The spec's "23/23" was my arithmetic slip: removing the 6 invalid knock-ons leaves 17 valid, and the accepted exception removes 2 more valid ones, so 15/15 |
+| 7 | v1 twice, `20261210T020722Z-6a75e40e` (499 s) and `20261210T021545Z-6c025c69` (503 s) | Both identical per case to the baseline `20261207T015439Z-945a9b4d` apart from the reference time in one finding's text (2.4 s vs 2.6 s and 2.5 s). Caught 23, missed 4, ok 30; precision 23/23; cache 79/84; latency median 3.4 to 3.6 s |
+| 8 | Leftovers | No app processes, no Riron temp folders |
 
 ## Platform audit of Tasks 1 to 3 (2026-11-27)
 

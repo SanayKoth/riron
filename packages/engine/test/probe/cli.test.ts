@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { makeTempDir, writeRepoFile } from '../helpers/git.js';
 import { CLI_JS, SERVER_JS, fixtureRecipe, makeFixture } from '../helpers/probe-fixture.js';
+import { makeRestartRepo } from '../helpers/restart-fixture.js';
 import { writeFiles } from '../helpers/run.js';
 
 const engineDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -80,6 +81,23 @@ describe('diff CLI', () => {
     expect(report.coverage.probes).toBe(1);
     expect(report.reference.rev).toBe('HEAD');
     expect(readFileSync(probesFile, 'utf8')).toContain('only');
+  });
+
+  it('shows each restart and lists the probes that were not run', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/crash1', '/crash2', '/crash3'] });
+    const probesFile = join(makeTempDir('riron-probes-'), 'probes.json');
+    const probe = (path: string) => ({ id: path, kind: 'http', source: 'file', request: { method: 'GET', path } });
+    writeFiles(dirname(probesFile), { 'probes.json': JSON.stringify(['/ok0', '/crash1', '/ok1', '/crash2', '/ok2', '/crash3', '/ok3'].map(probe)) });
+    const { code, stdout } = await runCli([repo, '--recipe', recipeFile(), '--probes', probesFile], makeTempDir('riron-home-'));
+    expect(code).toBe(1);
+    expect(stdout).toContain("restart: the new version's app ended during `GET /crash1`; restarted (1 of 2); 2 more probes ran");
+    expect(stdout).toContain("restart: the new version's app ended during `GET /crash2`; restarted (2 of 2); 2 more probes ran");
+    expect(stdout).toContain("restart: the new version's app ended during `GET /crash3`; not restarted (the limit of 2 restarts is reached); 1 probe not run");
+    expect(stdout).toContain('not run (not findings): 1\n  - GET /ok3: app ended');
+    expect(stdout).toContain('suspected findings: 3');
+    expect(stdout).toContain('run new-restart-1: ready; start');
+    expect(stdout).toContain('run reference-restart-2: ready; start');
+    expect(stdout).toMatch(/coverage: same 3, new-failure 3, not-run 1;/);
   });
 
   it('exits 2 on bad usage', async () => {

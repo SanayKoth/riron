@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { exitCodeFor, inspectionName, writeInspection } from '../../src/probe/report.js';
-import type { Report } from '../../src/probe/report.js';
+import { describeRestart, exitCodeFor, inspectionName, writeInspection } from '../../src/probe/report.js';
+import type { Report, Restart } from '../../src/probe/report.js';
 import { makeTempDir } from '../helpers/git.js';
 
 const baseReport = (overrides: Partial<Report> = {}): Report => ({
@@ -83,5 +83,22 @@ describe('findings and the exit code', () => {
     expect(exitCodeFor({ status: 'compared', findings: [finding] })).toBe(1);
     expect(exitCodeFor({ status: 'new-version-fails-to-start', findings: [{ ...finding, kind: 'new-version-fails-to-start' }] })).toBe(1);
     expect(exitCodeFor({ status: 'could-not-verify', findings: [] })).toBe(2);
+  });
+});
+
+describe('describeRestart', () => {
+  const base: Restart = { endedDuring: 'p', outcome: 'restarted', number: 1, cap: 2, probesRun: 5, probesNotRun: 0 };
+  it('says what happened after the app ended', () => {
+    expect(describeRestart(base, '`GET /chunk`')).toBe("the new version's app ended during `GET /chunk`; restarted (1 of 2); 5 more probes ran");
+    expect(describeRestart({ ...base, probesRun: 1 }, 'x')).toContain('1 more probe ran');
+    expect(describeRestart({ ...base, outcome: 'cap-reached', number: undefined, probesRun: 0, probesNotRun: 2 }, 'x')).toBe(
+      "the new version's app ended during x; not restarted (the limit of 2 restarts is reached); 2 probes not run",
+    );
+    expect(describeRestart({ ...base, outcome: 'restart-failed', probesRun: 0, probesNotRun: 1, reason: 'exited' }, 'x')).toBe(
+      "the new version's app ended during x; restart 1 of 2 failed (exited); 1 probe not run",
+    );
+    expect(describeRestart({ ...base, outcome: 'reference-restart-failed', probesRun: 0, probesNotRun: 3, reason: 'start-timeout' }, 'x')).toContain(
+      'the fresh reference for restart 1 of 2 failed to start (start-timeout); 3 probes not run',
+    );
   });
 });

@@ -60,6 +60,9 @@ export interface Binding {
   from: string;
 }
 
+/** A function, so that TypeScript does not assume the signal stays as it was checked before an await. */
+const isAborted = (signal: AbortSignal | undefined): boolean => signal?.aborted === true;
+
 const sleep = (ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms));
 
 function stripQuery(path: string): string {
@@ -161,11 +164,19 @@ export interface RunProbesOptions {
   signal?: AbortSignal;
   /** Test hooks for the clock behind each probe's time limit (see `awakeTimer`). */
   clock?: AwakeTimerOptions;
+  /**
+   * Stop at the probe during which the app ended instead of marking the probes after it
+   * `app-ended`: the result then holds observations up to and including that probe, and the
+   * caller decides what happens to the rest (a restart). An interruption still marks the rest.
+   */
+  stopOnCrash?: boolean;
 }
 
 export interface RunProbesResult {
   observations: Observation[];
   bindings: Binding[];
+  /** With `stopOnCrash`: the index (in the probes given) of the probe during which the app ended. The next probe to run is the one after it. */
+  crashedAt?: number;
 }
 
 function logLines(text: string): string[] {
@@ -404,7 +415,8 @@ async function runCli(handle: AppHandle, probe: CliProbe, appRoot: string, optio
 
 /**
  * Runs probes one at a time against a ready app. Returns one observation per probe, in order.
- * If the app ends during a probe, the remaining probes get `error: 'app-ended'`.
+ * If the app ends during a probe, the remaining probes get `error: 'app-ended'`, unless
+ * `stopOnCrash` is set (see there).
  */
 export async function runProbes(
   handle: AppHandle,
@@ -420,8 +432,9 @@ export async function runProbes(
   });
   const appHasEnded = (): boolean => endedFlag || (handle.pid > 0 && !isPidAlive(handle.pid));
   let appEnded = false;
+  let crashedAt: number | undefined;
 
-  for (const probe of probes) {
+  for (const [probeIndex, probe] of probes.entries()) {
     let path: string | undefined;
     if (probe.kind === 'http') {
       const fixed = options.fixedPaths?.[probe.id];
@@ -463,6 +476,7 @@ export async function runProbes(
     if (appHasEnded()) {
       appEnded = true;
       observation.appEnded = true;
+      crashedAt ??= probeIndex;
     }
     const logAfter = handle.getLog();
     const written = logLines(logAfter.length >= logBefore ? logAfter.slice(logBefore) : logAfter);
@@ -470,8 +484,9 @@ export async function runProbes(
     const errorLine = firstErrorLine(written);
     if (errorLine !== undefined) observation.firstErrorLine = errorLine;
     observations.push(observation);
+    if (appEnded && options.stopOnCrash === true && !isAborted(options.signal)) break;
   }
-  return { observations, bindings };
+  return { observations, bindings, ...(options.stopOnCrash === true && crashedAt !== undefined ? { crashedAt } : {}) };
 }
 
 /** What identifies one run of the app: its folders and port, which differ from run to run. */

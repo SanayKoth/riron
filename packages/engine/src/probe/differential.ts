@@ -6,14 +6,14 @@ import type { Recipe } from '../run/recipe.js';
 import { compareDependencies } from '../run/workspace.js';
 import { projectFolderName } from '../watch/index.js';
 import { VERDICTS, compareRun } from './compare.js';
-import type { ProbeNoise, Verdict } from './compare.js';
+import type { ProbeNoise, RestartSegment, Verdict } from './compare.js';
 import { discoverTargets, readPackageBins, unionTargets } from './discover.js';
 import type { FoundIn, Targets } from './discover.js';
 import { ProbeValidationError, describeProbe, validateProbe } from './format.js';
 import type { Probe } from './format.js';
 import { generateProbes } from './generate.js';
-import { writeInspection } from './report.js';
-import type { Finding, Report, ReportStatus, RunName, RunObservations, RunStart, RunTiming, WrittenReport } from './report.js';
+import { MAX_RESTARTS, writeInspection } from './report.js';
+import type { Finding, Report, ReportStatus, Restart, RunName, RunObservations, RunStart, RunTiming, WrittenReport } from './report.js';
 import { firstErrorLine, runIdentity, runProbes } from './run.js';
 import type { Binding, Observation, RunIdentity } from './run.js';
 
@@ -64,7 +64,14 @@ interface RunOutcome {
   observations?: Observation[];
   bindings?: Binding[];
   identity?: RunIdentity;
+  /** The index (in the probes this run was given) of the probe during which the app ended; only for a run that stops there. */
+  crashedAt?: number;
 }
+
+const dataOf = (outcome: RunOutcome) => ({
+  run: outcome.identity as RunIdentity,
+  observations: outcome.observations ?? [],
+});
 
 const round = (ms: number): number => Math.round(ms * 10) / 10;
 
@@ -176,6 +183,12 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
   const discovery = { routes: targets.routes.length, pages: targets.pages.length, bins: targets.bins.length };
   const projectName = projectFolderName(options.projectRoot);
 
+  // Runs started again after the new version's app ended during probing (see `execute`), and what became of them.
+  const restartRuns: RunOutcome[] = [];
+  const restarts: Restart[] = [];
+  const restartSegments: RestartSegment[] = [];
+  const notRun: Record<string, string> = {};
+
   const finish = async (
     status: ReportStatus,
     parts: {
@@ -187,7 +200,7 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       warnings?: string[];
     },
   ): Promise<DifferentialResult> => {
-    const outcomes = parts.outcomes ?? [];
+    const outcomes = [...(parts.outcomes ?? []), ...restartRuns];
     const results = parts.results ?? [];
     const byVerdict: Partial<Record<Verdict, number>> = {};
     for (const verdict of VERDICTS) {
@@ -218,6 +231,7 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       noiseSummary: { probesWithNoise: noise.length, noise },
       discovery,
       runs: outcomes.map((outcome) => outcome.start),
+      ...(restarts.length === 0 ? {} : { restarts }),
       warnings: [...warnings, ...(parts.warnings ?? []), ...sleepWarnings],
       ...(options.checks === undefined ? {} : { checks: options.checks }),
       ...(options.skipProbes === undefined ? {} : { probesSkipped: options.skipProbes.reason }),
@@ -258,14 +272,17 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
   });
   let referenceFailed = false;
 
-  const execute = async (name: RunName, exportDir: string): Promise<RunOutcome | null> => {
-    if (name !== 'reference-a' && referenceFailed) return null;
+  /** Starts the app in a fresh run copy, lets `work` run probes on it, stops it, and records the start and the timing. */
+  const launch = async (
+    name: RunName,
+    exportDir: string,
+    work: (handle: AppHandle) => Promise<{ observations: Observation[]; bindings: Binding[]; crashedAt?: number } | undefined>,
+  ): Promise<RunOutcome> => {
     const began = performance.now();
     let handle: AppHandle | undefined;
     let probeMs = 0;
     let stopMs = 0;
-    let observations: Observation[] | undefined;
-    let bindings: Binding[] | undefined;
+    let ran: { observations: Observation[]; bindings: Binding[]; crashedAt?: number } | undefined;
     let identity: RunIdentity | undefined;
     let startResult: StartResult | undefined;
     let startMs = 0;
@@ -282,31 +299,11 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
       startMs = performance.now() - began;
       if (startResult.status === 'ready') {
         identity = runIdentity(handle);
-        let fixedPaths: Record<string, string> | undefined;
-        if (name !== 'reference-a') {
-          const paths = await pathsFromA;
-          if (paths !== null) fixedPaths = paths;
-        }
-        if (name === 'reference-a' || fixedPaths !== undefined) {
-          const probeStart = performance.now();
-          const ran = await runProbes(handle, probes, handle.appRoot, {
-            recipe: options.recipe,
-            ...(options.baseEnv === undefined ? {} : { baseEnv: options.baseEnv }),
-            ...(fixedPaths === undefined ? {} : { fixedPaths }),
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-          });
-          probeMs = performance.now() - probeStart;
-          observations = ran.observations;
-          bindings = ran.bindings;
-          if (name === 'reference-a') {
-            const paths: Record<string, string> = {};
-            for (const o of ran.observations) if (o.path !== undefined) paths[o.probeId] = o.path;
-            resolvePaths(paths);
-          }
-        }
+        const probeStart = performance.now();
+        ran = await work(handle);
+        if (ran !== undefined) probeMs = performance.now() - probeStart;
       }
     } finally {
-      if (name === 'reference-a') resolvePaths(null); // no-op if already resolved
       if (handle !== undefined) {
         const stopStart = performance.now();
         await handle.stop();
@@ -315,7 +312,6 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
     }
     const result = startResult as StartResult;
     const pid = handle?.pid ?? 0;
-    if (result.status !== 'ready' && name !== 'new') referenceFailed = true;
     return {
       name,
       start: startRecord(name, result, pid),
@@ -327,10 +323,101 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
         stopMs: round(stopMs),
         totalMs: round(performance.now() - began),
       },
-      ...(observations === undefined ? {} : { observations }),
-      ...(bindings === undefined ? {} : { bindings }),
+      ...(ran === undefined ? {} : { observations: ran.observations, bindings: ran.bindings }),
+      ...(ran?.crashedAt === undefined ? {} : { crashedAt: ran.crashedAt }),
       ...(identity === undefined ? {} : { identity }),
     };
+  };
+
+  const probeRunOptions = (fixedPaths: Record<string, string> | undefined, stopOnCrash: boolean) => ({
+    recipe: options.recipe,
+    ...(options.baseEnv === undefined ? {} : { baseEnv: options.baseEnv }),
+    ...(fixedPaths === undefined ? {} : { fixedPaths }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(stopOnCrash ? { stopOnCrash } : {}),
+  });
+
+  /**
+   * The new version's app ended during a probe and probes remain: start it again (a fresh run copy)
+   * and run the rest, together with a fresh reference app that runs the same probes from the same
+   * seed state, both sending the identical (fixed) requests. At most MAX_RESTARTS restart points. What
+   * cannot run becomes `not-run`, never a finding.
+   */
+  const restartLoop = async (first: RunOutcome, fixedPaths: Record<string, string>): Promise<void> => {
+    const isAborted = (): boolean => options.signal?.aborted === true;
+    let segment = first;
+    let from = 0; // the index of the first probe the current segment ran
+    let used = 0;
+    const markNotRun = (remaining: readonly Probe[], reason: string): void => {
+      for (const probe of remaining) notRun[probe.id] = reason;
+    };
+    while (segment.crashedAt !== undefined && !isAborted()) {
+      const crashIndex = from + segment.crashedAt;
+      const endedDuring = (probes[crashIndex] as Probe).id;
+      const next = crashIndex + 1;
+      const remaining = probes.slice(next);
+      if (remaining.length === 0) return;
+      if (used >= MAX_RESTARTS) {
+        markNotRun(remaining, 'app ended');
+        restarts.push({ endedDuring, outcome: 'cap-reached', cap: MAX_RESTARTS, probesRun: 0, probesNotRun: remaining.length });
+        return;
+      }
+      used += 1;
+      const newRun = await launch(`new-restart-${used}` as RunName, options.newExportDir, (handle) =>
+        runProbes(handle, remaining, handle.appRoot, probeRunOptions(fixedPaths, true)),
+      );
+      restartRuns.push(newRun);
+      if (newRun.startResult.status !== 'ready') {
+        const reason = newRun.startResult.status;
+        markNotRun(remaining, `restart failed: ${reason}`);
+        restarts.push({ endedDuring, outcome: 'restart-failed', number: used, cap: MAX_RESTARTS, probesRun: 0, probesNotRun: remaining.length, reason });
+        return;
+      }
+      if (isAborted()) return;
+      const ranCount = newRun.observations?.length ?? 0;
+      // The same probes, from the same seed state, on a fresh reference app.
+      const refRun = await launch(`reference-restart-${used}` as RunName, options.referenceExportDir, (handle) =>
+        runProbes(handle, remaining.slice(0, ranCount), handle.appRoot, probeRunOptions(fixedPaths, false)),
+      );
+      restartRuns.push(refRun);
+      if (refRun.startResult.status !== 'ready') {
+        const reason = refRun.startResult.status;
+        markNotRun(remaining, `reference restart failed: ${reason}`);
+        restarts.push({ endedDuring, outcome: 'reference-restart-failed', number: used, cap: MAX_RESTARTS, probesRun: 0, probesNotRun: remaining.length, reason });
+        return;
+      }
+      restartSegments.push({ reference: dataOf(refRun), next: dataOf(newRun) });
+      restarts.push({ endedDuring, outcome: 'restarted', number: used, cap: MAX_RESTARTS, probesRun: ranCount, probesNotRun: 0 });
+      segment = newRun;
+      from = next;
+    }
+  };
+
+  const execute = async (name: RunName, exportDir: string): Promise<RunOutcome | null> => {
+    if (name !== 'reference-a' && referenceFailed) return null;
+    let fixedPaths: Record<string, string> | undefined;
+    let outcome: RunOutcome;
+    try {
+      outcome = await launch(name, exportDir, async (handle) => {
+        if (name !== 'reference-a') {
+          const paths = await pathsFromA;
+          if (paths !== null) fixedPaths = paths;
+        }
+        if (name !== 'reference-a' && fixedPaths === undefined) return undefined;
+        const ran = await runProbes(handle, probes, handle.appRoot, probeRunOptions(fixedPaths, name === 'new'));
+        if (name === 'reference-a') {
+          const paths: Record<string, string> = {};
+          for (const o of ran.observations) if (o.path !== undefined) paths[o.probeId] = o.path;
+          resolvePaths(paths);
+        }
+        return ran;
+      });
+    } finally {
+      if (name === 'reference-a') resolvePaths(null); // no-op if already resolved
+    }
+    if (outcome.startResult.status !== 'ready' && name !== 'new') referenceFailed = true;
+    if (name === 'new' && outcome.crashedAt !== undefined && fixedPaths !== undefined) await restartLoop(outcome, fixedPaths);
+    return outcome;
   };
 
   const outcomes = (
@@ -387,11 +474,7 @@ export async function runDifferential(options: DifferentialOptions): Promise<Dif
   }
 
   // 5. compare
-  const dataOf = (outcome: RunOutcome) => ({
-    run: outcome.identity as RunIdentity,
-    observations: outcome.observations ?? [],
-  });
-  const compared = compareRun(dataOf(refA), dataOf(refB), dataOf(created), { origins, probes });
+  const compared = compareRun(dataOf(refA), dataOf(refB), dataOf(created), { origins, probes, notRun, restarts: restartSegments });
   const results: Report['results'] = compared.results.map((result) => ({
     probeId: result.probeId,
     probe: probeById.get(result.probeId) as Probe,

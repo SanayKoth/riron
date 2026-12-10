@@ -5,6 +5,7 @@ import { diffProject, discoverTargets, exitCodeFor, generateProbes, pickFreePort
 import type { DifferentialResult, Probe, Report } from '../../src/index.js';
 import { expectRepoUntouched } from '../helpers/fingerprint.js';
 import { commitAll, createRepo, makeTempDir, writeRepoFile } from '../helpers/git.js';
+import { getProbe, makeRestartRepo, postItem, readJsonLines, versionProbe } from '../helpers/restart-fixture.js';
 import { CLI_JS, SERVER_JS, fixtureRecipe as recipe, makeFixture } from '../helpers/probe-fixture.js';
 import { pidAlive, portIsFree } from '../helpers/run.js';
 
@@ -218,5 +219,199 @@ const USERS =`,
     expect(report.timing.runs).toEqual([]);
     expect(exitCodeFor(report)).toBe(2);
     expect(existsSync(join(home, 'runs'))).toBe(false);
+  });
+});
+
+describe('the new version\'s app ends during probing: restart, one finding, no knock-ons (Task 7c)', () => {
+  const observed = (dir: string, run: string): { probeId: string; path?: string; status?: number; json?: unknown; error?: string; appEnded?: boolean; durationMs: number; kind: string; exitCode?: number; stdout?: string }[] =>
+    JSON.parse(readFileSync(join(dir, 'observations', `${run}.json`), 'utf8'));
+  const verdicts = (report: Report): Record<string, string> => Object.fromEntries(report.results.map((r) => [r.probeId, r.verdict]));
+  const gets = (...paths: string[]): Probe[] => paths.map((path) => getProbe(path));
+
+  it('reports a crash once; the probes after it run on a restarted app and are the same', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/boom'] });
+    const home = makeTempDir('riron-home-');
+
+    const { report } = await diff(repo, home, { probes: gets('/a', '/boom', '/c', '/d', '/e', '/f') });
+
+    expect(report.status).toBe('compared');
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom']);
+    expect(report.findings[0]).toMatchObject({ kind: 'new-failure' });
+    expect(String(report.findings[0]?.evidence.next)).toContain('connection');
+    expect(verdicts(report)).toEqual({
+      'file:GET:/a': 'same',
+      'file:GET:/boom': 'new-failure',
+      'file:GET:/c': 'same',
+      'file:GET:/d': 'same',
+      'file:GET:/e': 'same',
+      'file:GET:/f': 'same',
+    });
+    expect(report.restarts).toEqual([{ endedDuring: 'file:GET:/boom', outcome: 'restarted', number: 1, cap: 2, probesRun: 4, probesNotRun: 0 }]);
+    expect(report.runs.map((r) => r.name)).toEqual(['reference-a', 'reference-b', 'new', 'new-restart-1', 'reference-restart-1']);
+    expect(exitCodeFor(report)).toBe(1);
+    await expectCleanedUp(report, home);
+  });
+
+  it('still finds a second, independent bug after the crash', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/boom'], fail500: ['/items'] });
+    const home = makeTempDir('riron-home-');
+
+    const { report } = await diff(repo, home, { probes: gets('/ok1', '/boom', '/ok2', '/items') });
+
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom', 'file:GET:/items']);
+    expect(verdicts(report)).toMatchObject({ 'file:GET:/ok1': 'same', 'file:GET:/boom': 'new-failure', 'file:GET:/ok2': 'same', 'file:GET:/items': 'new-failure' });
+    expect(report.restarts).toHaveLength(1);
+    await expectCleanedUp(report, home);
+  });
+
+  it('restarts at most twice; after the third crash the rest is not-run, with no finding; timings are recorded for every start', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/crash1', '/crash2', '/crash3'] });
+    const home = makeTempDir('riron-home-');
+    const probes = gets('/ok0', '/crash1', '/ok1', '/crash2', '/ok2', '/crash3', '/ok3', '/ok4');
+
+    const { report } = await diff(repo, home, { probes });
+
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/crash1', 'file:GET:/crash2', 'file:GET:/crash3']);
+    expect(verdicts(report)).toEqual({
+      'file:GET:/ok0': 'same',
+      'file:GET:/crash1': 'new-failure',
+      'file:GET:/ok1': 'same',
+      'file:GET:/crash2': 'new-failure',
+      'file:GET:/ok2': 'same',
+      'file:GET:/crash3': 'new-failure',
+      'file:GET:/ok3': 'not-run',
+      'file:GET:/ok4': 'not-run',
+    });
+    expect(report.results.filter((r) => r.verdict === 'not-run').map((r) => r.details.note)).toEqual(['app ended', 'app ended']);
+    expect(report.coverage.byVerdict).toEqual({ same: 3, 'new-failure': 3, 'not-run': 2 });
+    expect(report.restarts).toEqual([
+      { endedDuring: 'file:GET:/crash1', outcome: 'restarted', number: 1, cap: 2, probesRun: 2, probesNotRun: 0 },
+      { endedDuring: 'file:GET:/crash2', outcome: 'restarted', number: 2, cap: 2, probesRun: 2, probesNotRun: 0 },
+      { endedDuring: 'file:GET:/crash3', outcome: 'cap-reached', cap: 2, probesRun: 0, probesNotRun: 2 },
+    ]);
+    // two restart points, each a new start plus a fresh reference start; none beyond
+    const names = ['reference-a', 'reference-b', 'new', 'new-restart-1', 'reference-restart-1', 'new-restart-2', 'reference-restart-2'];
+    expect(report.runs.map((r) => r.name)).toEqual(names);
+    expect(report.timing.runs.map((t) => t.name)).toEqual(names);
+    for (const t of report.timing.runs) {
+      expect(t.startMs, t.name).toBeGreaterThan(0);
+      expect(t.probeMs, t.name).toBeGreaterThan(0);
+    }
+    await expectCleanedUp(report, home);
+  });
+
+  it('is not-run, with the start status, when the restart does not become ready', async () => {
+    const dir = makeTempDir('riron-counter-');
+    const repo = makeRestartRepo({}, { crash: ['/boom'], startFile: join(dir, 'starts'), failStartFrom: 2 });
+    const home = makeTempDir('riron-home-');
+
+    const { report } = await diff(repo, home, { probes: gets('/a', '/boom', '/c', '/d') });
+
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom']);
+    expect(verdicts(report)).toEqual({ 'file:GET:/a': 'same', 'file:GET:/boom': 'new-failure', 'file:GET:/c': 'not-run', 'file:GET:/d': 'not-run' });
+    expect(report.results.filter((r) => r.verdict === 'not-run').map((r) => r.details.note)).toEqual(['restart failed: exited', 'restart failed: exited']);
+    expect(report.restarts).toEqual([
+      { endedDuring: 'file:GET:/boom', outcome: 'restart-failed', number: 1, cap: 2, probesRun: 0, probesNotRun: 2, reason: 'exited' },
+    ]);
+    expect(report.runs.map((r) => [r.name, r.status])).toEqual([['reference-a', 'ready'], ['reference-b', 'ready'], ['new', 'ready'], ['new-restart-1', 'exited']]);
+    await expectCleanedUp(report, home);
+  });
+
+  it('compares the probes after a restart with a fresh reference, so lost state is not a difference', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/boom'] });
+    const home = makeTempDir('riron-home-');
+
+    const result = await diff(repo, home, { probes: [postItem('item-1'), getProbe('/boom'), getProbe('/items')] });
+    const { report } = result;
+
+    expect(verdicts(report)['file:GET:/items']).toBe('same');
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom']);
+    // reference run A saw the item the POST created; the fresh reference and the restarted new app did not
+    const itemsOf = (run: string) => observed(result.dir, run).find((o) => o.probeId === 'file:GET:/items')?.json;
+    expect(itemsOf('reference-a')).toEqual([{ id: 'item-1' }]);
+    expect(itemsOf('reference-restart-1')).toEqual([]);
+    expect(itemsOf('new-restart-1')).toEqual([]);
+    await expectCleanedUp(report, home);
+  });
+
+  it('sends the identical bound path to both restarted sides; an id that no longer exists is the same on both, not a finding', async () => {
+    const dir = makeTempDir('riron-logs-');
+    const refLog = join(dir, 'reference.log');
+    const newLog = join(dir, 'new.log');
+    const repo = makeRestartRepo({ logFile: refLog }, { logFile: newLog, crash: ['/boom'] });
+    const home = makeTempDir('riron-home-');
+    const byId: Probe = { id: 'file:GET:/items/:id', kind: 'http', source: 'file', request: { method: 'GET', path: '/items/:id' }, params: ['id'] };
+
+    const result = await diff(repo, home, { probes: [postItem('item-9'), getProbe('/items'), getProbe('/boom'), byId] });
+    const { report } = result;
+
+    expect(report.bindings).toEqual([expect.objectContaining({ probeId: 'file:GET:/items/:id', param: 'id', value: 'item-9' })]);
+    expect(verdicts(report)['file:GET:/items/:id']).toBe('same');
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom']);
+    const lastOf = (run: string) => observed(result.dir, run).find((o) => o.probeId === 'file:GET:/items/:id');
+    expect(lastOf('reference-a')).toMatchObject({ path: '/items/item-9', status: 200 });
+    expect(lastOf('new-restart-1')).toMatchObject({ path: '/items/item-9', status: 404 });
+    expect(lastOf('reference-restart-1')).toMatchObject({ path: '/items/item-9', status: 404 });
+    // what the two apps really received
+    const received = (file: string) => readJsonLines<{ pid: number; url: string }>(file).filter((r) => r.url === '/items/item-9');
+    expect(received(newLog)).toHaveLength(1); // the new app only reaches it after the restart
+    expect(received(refLog)).toHaveLength(3); // reference A, reference B and the fresh reference
+    expect(new Set(received(refLog).map((r) => r.pid)).size).toBe(3);
+    await expectCleanedUp(report, home);
+  });
+
+  it('runs bin probes after a restart', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/boom'] });
+    const home = makeTempDir('riron-home-');
+
+    const result = await diff(repo, home, { probes: [getProbe('/boom'), getProbe('/x'), versionProbe] });
+    const { report } = result;
+
+    expect(verdicts(report)).toEqual({ 'file:GET:/boom': 'new-failure', 'file:GET:/x': 'same', 'file:cli:version': 'same' });
+    const cli = observed(result.dir, 'new-restart-1').find((o) => o.kind === 'cli');
+    expect(cli).toMatchObject({ exitCode: 0, stdout: '1.0.0\n' });
+    expect(cli?.error).toBeUndefined();
+    expect(observed(result.dir, 'reference-restart-1').find((o) => o.kind === 'cli')).toMatchObject({ exitCode: 0 });
+    await expectCleanedUp(report, home);
+  });
+
+  it('leaves no app process or run copy behind when the run is interrupted during the restart', async () => {
+    const dir = makeTempDir('riron-counter-');
+    const startFile = join(dir, 'starts');
+    const repo = makeRestartRepo({}, { crash: ['/boom'], startFile, slowStartFrom: { start: 2, ms: 8000 } });
+    const home = makeTempDir('riron-home-');
+    const abort = new AbortController();
+    const watcher = setInterval(() => {
+      if (existsSync(startFile) && readFileSync(startFile, 'utf8') === '2') setTimeout(() => abort.abort(), 300);
+    }, 50);
+
+    try {
+      await expect(diffProject({ home, projectRoot: repo, recipe, probes: [getProbe('/a'), getProbe('/boom'), getProbe('/c')], signal: abort.signal })).rejects.toThrow('interrupted');
+    } finally {
+      clearInterval(watcher);
+    }
+
+    expect(abort.signal.aborted).toBe(true);
+    const pids = readFileSync(`${startFile}.pids`, 'utf8').split('\n').filter((line) => line !== '').map(Number);
+    expect(pids).toHaveLength(2); // the first start and the restart
+    for (const pid of pids) expect(pidAlive(pid), `pid ${pid}`).toBe(false);
+    expect(existsSync(join(home, 'runs')) ? readdirSync(join(home, 'runs')) : []).toEqual([]);
+  });
+
+  it('applies the run time limit to the restarted app (it is measured from the restart, not the first start)', async () => {
+    const repo = makeRestartRepo({}, { crash: ['/boom'], slow: { '/wait': 5000 } });
+    const home = makeTempDir('riron-home-');
+
+    const result = await expectRepoUntouched(repo, () =>
+      diffProject({ home, projectRoot: repo, recipe: { ...recipe, maxRunMs: 2500 }, probes: [getProbe('/boom'), getProbe('/wait')] }),
+    );
+    const { report } = result;
+
+    const wait = observed(result.dir, 'new-restart-1').find((o) => o.probeId === 'file:GET:/wait');
+    expect(wait).toMatchObject({ error: 'connection', appEnded: true }); // killed by the limit; the answer would have taken 5 s
+    expect(wait?.durationMs).toBeLessThan(4500);
+    expect(report.findings.map((f) => f.probeId)).toEqual(['file:GET:/boom', 'file:GET:/wait']);
+    expect(report.timing.runs.find((t) => t.name === 'new-restart-1')).toMatchObject({ startMs: expect.any(Number), probeMs: expect.any(Number) });
+    await expectCleanedUp(report, home);
   });
 });

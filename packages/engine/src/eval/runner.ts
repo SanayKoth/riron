@@ -75,6 +75,11 @@ export function sentPathOf(path: string, probeId: string, bindings: readonly Bin
   return [filled, ...query].join('?');
 }
 
+function describeProbeId(report: Report, probeId: string): string {
+  const found = report.results.find((entry) => entry.probeId === probeId);
+  return found === undefined ? probeId : describeProbe(found.probe);
+}
+
 function probeInfo(probe: Probe, bindings: readonly Binding[]): RunProbeInfo {
   const description = describeProbe(probe);
   return probe.kind === 'http'
@@ -231,6 +236,17 @@ async function runOne(
       ...(report.reason === undefined ? {} : { reason: report.reason }),
       findings,
       verdicts,
+      ...(report.restarts === undefined
+        ? {}
+        : {
+            restarts: report.restarts.map((restart) => ({
+              endedDuring: describeProbeId(report, restart.endedDuring),
+              outcome: restart.outcome,
+              ...(restart.number === undefined ? {} : { number: restart.number }),
+              probesRun: restart.probesRun,
+              probesNotRun: restart.probesNotRun,
+            })),
+          }),
       timing: { totalMs: round(performance.now() - began), setupMs: round(setupMs), diffMs: round(diffMs), engineMs: report.timing.totalMs },
       ...(checksRecord(report) === undefined ? {} : { checks: checksRecord(report) as RunChecks }),
       ...(probeShadow === undefined ? {} : { probeShadow }),

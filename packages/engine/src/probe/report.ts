@@ -11,7 +11,33 @@ export const KEEP_INSPECTIONS = 20;
 export const INSPECTION_NAME = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 
 export type ReportStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start' | 'skipped';
-export type RunName = 'reference-a' | 'reference-b' | 'new';
+export type RunName =
+  | 'reference-a'
+  | 'reference-b'
+  | 'new'
+  | 'new-restart-1'
+  | 'new-restart-2'
+  | 'reference-restart-1'
+  | 'reference-restart-2';
+
+/** At most this many restart points per inspection (each is a new start plus a fresh reference start). */
+export const MAX_RESTARTS = 2;
+
+/** What happened after the new version's app ended during a probe, while probes remained. */
+export interface Restart {
+  /** The probe during which the new version's app ended. */
+  endedDuring: string;
+  outcome: 'restarted' | 'cap-reached' | 'restart-failed' | 'reference-restart-failed';
+  /** 1-based; absent when the cap was reached (no restart was attempted). */
+  number?: number;
+  cap: number;
+  /** Probes run on the restarted app (the one that ended again included); 0 unless restarted. */
+  probesRun: number;
+  /** Probes that were not run because of this stop. */
+  probesNotRun: number;
+  /** Why not (the start status), for the two failed outcomes. */
+  reason?: string;
+}
 
 /** A suspected finding. Never "confirmed": only the gate (Task 10) can confirm. */
 export interface Finding {
@@ -22,6 +48,23 @@ export interface Finding {
   probeId?: string;
   probe?: Probe;
   evidence: Record<string, unknown>;
+}
+
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+/** One line about what happened when the new version's app ended during probing. */
+export function describeRestart(restart: Restart, label: string): string {
+  const ended = `the new version's app ended during ${label}`;
+  switch (restart.outcome) {
+    case 'restarted':
+      return `${ended}; restarted (${restart.number} of ${restart.cap}); ${plural(restart.probesRun, 'more probe')} ran`;
+    case 'cap-reached':
+      return `${ended}; not restarted (the limit of ${restart.cap} restarts is reached); ${plural(restart.probesNotRun, 'probe')} not run`;
+    case 'restart-failed':
+      return `${ended}; restart ${restart.number} of ${restart.cap} failed (${restart.reason ?? 'unknown'}); ${plural(restart.probesNotRun, 'probe')} not run`;
+    case 'reference-restart-failed':
+      return `${ended}; the fresh reference for restart ${restart.number} of ${restart.cap} failed to start (${restart.reason ?? 'unknown'}); ${plural(restart.probesNotRun, 'probe')} not run`;
+  }
 }
 
 export interface RunStart {
@@ -61,6 +104,8 @@ export interface Report {
   noiseSummary: { probesWithNoise: number; noise: ProbeNoise[] };
   discovery: { routes: number; pages: number; bins: number };
   runs: RunStart[];
+  /** Present only when the new version's app ended during probing with probes remaining. */
+  restarts?: Restart[];
   warnings: string[];
   /** The fast checks of Task 7 (absent when they were turned off). */
   checks?: ChecksSection;

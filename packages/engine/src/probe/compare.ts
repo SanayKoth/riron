@@ -11,7 +11,9 @@ export type Verdict =
   | 'existing-failure'
   | 'noisy'
   | 'only-in-new'
-  | 'only-in-reference';
+  | 'only-in-reference'
+  /** The probe was not run (the new version's app ended and could not be restarted). Never a finding; neither `same` nor a difference. */
+  | 'not-run';
 
 export const VERDICTS: readonly Verdict[] = [
   'same',
@@ -22,6 +24,7 @@ export const VERDICTS: readonly Verdict[] = [
   'noisy',
   'only-in-new',
   'only-in-reference',
+  'not-run',
 ];
 
 export interface Difference {
@@ -296,7 +299,22 @@ export interface RunData {
   observations: Observation[];
 }
 
+/**
+ * Probes that ran after the new version's app was restarted. `next` is the restarted new app;
+ * `reference` is a fresh reference app that ran the same probes from the same starting state.
+ * Those probes are compared with each other, not with reference run A, which carried the state
+ * of every earlier probe.
+ */
+export interface RestartSegment {
+  reference: RunData;
+  next: RunData;
+}
+
 export interface CompareOptions {
+  /** Probes that were not run, with the reason. They get the verdict `not-run`. */
+  notRun?: Readonly<Record<string, string>>;
+  /** Runs after a restart of the new version (see `RestartSegment`). */
+  restarts?: readonly RestartSegment[];
   /** Where each generated probe's target was discovered. Probes not listed are compared plainly. */
   origins?: Readonly<Record<string, FoundIn>>;
   /** For readable evidence. */
@@ -321,6 +339,12 @@ export function compareRun(refA: RunData, refB: RunData, next: RunData, options:
   const a = index(refA);
   const b = index(refB);
   const n = index(next);
+  // A probe that ran after a restart: both sides come from the restart's own runs.
+  const restartedReference = new Map<string, Observation>();
+  for (const segment of options.restarts ?? []) {
+    for (const [id, observation] of index(segment.reference)) restartedReference.set(id, observation);
+    for (const [id, observation] of index(segment.next)) n.set(id, observation);
+  }
   const probes = new Map((options.probes ?? []).map((probe) => [probe.id, probe]));
   const results: ProbeResult[] = [];
   const noiseList: ProbeNoise[] = [];
@@ -330,6 +354,8 @@ export function compareRun(refA: RunData, refB: RunData, next: RunData, options:
     const ra = a.get(id) as Observation;
     const rb = b.get(id) ?? missing(id, ra.kind);
     const rn = n.get(id) ?? missing(id, ra.kind);
+    // Noise always comes from the two uninterrupted reference runs; what the new version is compared with may be the restarted reference.
+    const reference = restartedReference.get(id) ?? ra;
     const noise = learnNoise(ra, rb);
     if (noise.fields.length > 0 || noise.noisyPaths.length > 0 || noise.unorderedPaths.length > 0) noiseList.push(noise);
     const label = probes.has(id) ? describeProbe(probes.get(id) as Probe) : id;
@@ -337,17 +363,22 @@ export function compareRun(refA: RunData, refB: RunData, next: RunData, options:
       results.push({ probeId: id, verdict, details });
     };
 
+    const notRunReason = options.notRun?.[id];
+    if (notRunReason !== undefined) {
+      push('not-run', { note: notRunReason });
+      continue;
+    }
     const decisive = ['status', 'error', 'exit', 'signal'].filter((field) => noise.fields.includes(field));
     if (decisive.length > 0) {
       push('noisy', { noisyFields: noise.fields, note: `the reference runs disagree (${decisive.join(', ')}), so this probe cannot be judged` });
       continue;
     }
-    const refFailure = failureClass(ra);
+    const refFailure = failureClass(reference);
     const newFailure = failureClass(rn);
     if (newFailure !== null && refFailure === null) {
       push('new-failure', {
-        evidence: `${label}: ${summarize(rn)} in the new version; ${summarize(ra)} in the reference`,
-        reference: summarize(ra),
+        evidence: `${label}: ${summarize(rn)} in the new version; ${summarize(reference)} in the reference`,
+        reference: summarize(reference),
         next: summarize(rn),
         log: rn.log,
         ...(rn.firstErrorLine === undefined ? {} : { firstErrorLine: rn.firstErrorLine }),
@@ -356,23 +387,23 @@ export function compareRun(refA: RunData, refB: RunData, next: RunData, options:
     }
     const origin = options.origins?.[id];
     if (origin === 'new') {
-      push('only-in-new', { note: 'the route exists only in the new version', reference: summarize(ra), next: summarize(rn) });
+      push('only-in-new', { note: 'the route exists only in the new version', reference: summarize(reference), next: summarize(rn) });
       continue;
     }
     if (origin === 'reference') {
-      push('only-in-reference', { note: 'the route exists only in the reference', reference: summarize(ra), next: summarize(rn) });
+      push('only-in-reference', { note: 'the route exists only in the reference', reference: summarize(reference), next: summarize(rn) });
       continue;
     }
     if (refFailure !== null && newFailure === null) {
-      push('fixed-or-changed-failure', { reference: summarize(ra), next: summarize(rn) });
+      push('fixed-or-changed-failure', { reference: summarize(reference), next: summarize(rn) });
       continue;
     }
     if (refFailure !== null && newFailure !== null) {
-      if (refFailure === newFailure) push('existing-failure', { reference: summarize(ra), next: summarize(rn) });
-      else push('changed', { differences: [{ field: 'failure', reference: summarize(ra), next: summarize(rn) }] });
+      if (refFailure === newFailure) push('existing-failure', { reference: summarize(reference), next: summarize(rn) });
+      else push('changed', { differences: [{ field: 'failure', reference: summarize(reference), next: summarize(rn) }] });
       continue;
     }
-    const diffs = differences(ra, rn, noise);
+    const diffs = differences(reference, rn, noise);
     if (diffs.length === 0) push('same');
     else push('changed', { differences: diffs });
   }

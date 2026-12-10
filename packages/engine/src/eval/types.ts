@@ -130,6 +130,18 @@ export interface RunVerdict {
   verdict: string;
 }
 
+/** The new version's app ended during probing with probes remaining (see the engine's `Restart`). */
+export interface RunRestart {
+  /** The probe during which the app ended. */
+  endedDuring: string;
+  /** `restarted`, `cap-reached`, `restart-failed` or `reference-restart-failed`. */
+  outcome: string;
+  number?: number;
+  probesRun: number;
+  /** Probes given the verdict `not-run` because of this stop (never findings). */
+  probesNotRun: number;
+}
+
 export type RunStatus = 'compared' | 'could-not-verify' | 'new-version-fails-to-start' | 'skipped' | 'error';
 
 /** What the fast checks of one case run did (absent when they were off). */
@@ -161,6 +173,8 @@ export interface CaseRun {
   reason?: string;
   findings: RunFinding[];
   verdicts: RunVerdict[];
+  /** Only when the new version's app ended during probing with probes remaining. */
+  restarts?: RunRestart[];
   timing: { totalMs: number; setupMs: number; diffMs: number; engineMs?: number };
   checks?: RunChecks;
   /** Only when the fast checks skipped the probe stage: what the probe stage alone finds on the same change. */

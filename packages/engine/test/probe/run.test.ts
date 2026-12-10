@@ -123,6 +123,26 @@ describe('runProbes', () => {
     expect(pidAlive(handle.pid)).toBe(false);
   });
 
+  it('with stopOnCrash, stops at the probe during which the app ended and says where', async () => {
+    const handle = await start();
+    const probes = [get('/a'), get('/crash'), get('/b'), cli('cat')];
+    const result = await runProbes(handle, probes, handle.appRoot, { recipe, stopOnCrash: true });
+    expect(result.observations.map((o) => o.probeId)).toEqual([probes[0]?.id, probes[1]?.id]);
+    expect(result.crashedAt).toBe(1);
+    expect(result.observations[1]).toMatchObject({ error: 'connection', appEnded: true });
+    const fine = await runProbes(await start(), [get('/a')], handle.appRoot, { recipe, stopOnCrash: true });
+    expect(fine.crashedAt).toBeUndefined();
+  });
+
+  it('with stopOnCrash, an interruption still marks the rest app-ended as interrupted', async () => {
+    const handle = await start();
+    const abort = new AbortController();
+    abort.abort();
+    const { observations, crashedAt } = await runProbes(handle, [get('/a'), get('/b')], handle.appRoot, { recipe, stopOnCrash: true, signal: abort.signal });
+    expect(observations.map((o) => [o.error, o.errorMessage])).toEqual([['app-ended', 'the run was interrupted'], ['app-ended', 'the run was interrupted']]);
+    expect(crashedAt).toBeUndefined();
+  });
+
   it('runs JavaScript bins with node, stdin and the stripped environment, and never through a shell', async () => {
     const handle = await start();
     const { observations } = await runProbes(

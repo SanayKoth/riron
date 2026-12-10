@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compareRun, learnNoise, normalize, replaceVolatile } from '../../src/probe/compare.js';
-import type { RunData } from '../../src/probe/compare.js';
+import type { RestartSegment, RunData } from '../../src/probe/compare.js';
 import type { Observation, RunIdentity } from '../../src/probe/run.js';
 
 const identity = (n: number): RunIdentity => ({
@@ -201,5 +201,39 @@ describe('first error line in evidence', () => {
   it('is absent when the observation has none, and never changes a verdict', () => {
     expect('firstErrorLine' in verdictOf(ok(), ok(), failing([])).details).toBe(false);
     expect(verdictOf(ok(), ok(), ok({ firstErrorLine: 'Error: x' })).verdict).toBe('same');
+  });
+});
+
+describe('not-run and the comparison after a restart', () => {
+  const obs = (probeId: string, partial: Partial<Observation> = {}): Observation => httpObs({ probeId, path: `/${probeId}`, ...partial });
+  const crashed = (probeId: string): Observation => httpObs({ probeId, status: undefined, error: 'connection', errorMessage: 'UND_ERR_SOCKET', appEnded: true });
+  const verdictsOf = (results: ReturnType<typeof compareRun>['results']) => Object.fromEntries(results.map((r) => [r.probeId, r.verdict]));
+
+  it('gives not-run, with the reason, to a probe listed as not run; it is not a failure and not a difference', () => {
+    const list = [obs('a'), obs('b'), obs('c')];
+    const { results } = compareRun(run(1, ...list), run(2, ...list), run(3, obs('a'), crashed('b')), { notRun: { c: 'app ended' } });
+    expect(verdictsOf(results)).toEqual({ a: 'same', b: 'new-failure', c: 'not-run' });
+    expect(results[2]?.details).toEqual({ note: 'app ended' });
+  });
+
+  it('compares a probe after a restart with the restarted reference, not with reference run A; noise still comes from A and B', () => {
+    const a = [jsonObs({ items: ['x'], at: 1 }, { probeId: 'list', path: '/list' })];
+    const b = [jsonObs({ items: ['x'], at: 2 }, { probeId: 'list', path: '/list' })];
+    // run A carried state the restarted apps do not have
+    const restarted: RestartSegment = {
+      reference: run(4, jsonObs({ items: [], at: 3 }, { probeId: 'list', path: '/list' })),
+      next: run(5, jsonObs({ items: [], at: 9 }, { probeId: 'list', path: '/list' })),
+    };
+    const withRestart = compareRun(run(1, ...a), run(2, ...b), run(3), { restarts: [restarted] }).results;
+    expect(verdictsOf(withRestart)).toEqual({ list: 'same' }); // `at` is noise (A vs B); the lost item is seen on both sides
+    // without the restarted reference the same observation differs from run A
+    const plain = compareRun(run(1, ...a), run(2, ...b), run(3, ...restarted.next.observations)).results;
+    expect(plain[0]?.verdict).toBe('changed');
+  });
+
+  it('a crash after a restart is a finding against the restarted reference', () => {
+    const restarted: RestartSegment = { reference: run(4, obs('b')), next: run(5, crashed('b')) };
+    const { results } = compareRun(run(1, obs('a'), obs('b')), run(2, obs('a'), obs('b')), run(3, obs('a')), { restarts: [restarted] });
+    expect(verdictsOf(results)).toEqual({ a: 'same', b: 'new-failure' });
   });
 });

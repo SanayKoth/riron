@@ -7,7 +7,7 @@ import { VERDICTS } from '../probe/compare.js';
 import { describeProbe, validateProbeFile } from '../probe/format.js';
 import type { Probe } from '../probe/format.js';
 import { formatChecks } from '../checks/format.js';
-import { exitCodeFor } from '../probe/report.js';
+import { describeRestart, exitCodeFor } from '../probe/report.js';
 import type { Report } from '../probe/report.js';
 import { MAX_CONCURRENCY } from '../probe/differential.js';
 import { reapStaleRuns, suggestNodeRecipe, validateRecipe } from '../run/index.js';
@@ -73,6 +73,17 @@ function printReport(report: Report, path: string): void {
       const log = (finding.evidence.log as string[] | undefined) ?? [];
       if (log.length > 0) out(indent(`app log during the probe:\n${log.slice(-5).join('\n')}`));
     }
+  }
+
+  const labelOf = (probeId: string): string => {
+    const found = report.results.find((result) => result.probeId === probeId);
+    return found === undefined ? probeId : `\`${describeProbe(found.probe)}\``;
+  };
+  for (const restart of report.restarts ?? []) out(`restart: ${describeRestart(restart, labelOf(restart.endedDuring))}`);
+  const notRun = report.results.filter((result) => result.verdict === 'not-run');
+  if (notRun.length > 0) {
+    out(`not run (not findings): ${notRun.length}`);
+    for (const result of notRun) out(`  - ${describeProbe(result.probe)}: ${result.details.note ?? 'not run'}`);
   }
 
   const changed = report.results.filter((result) => result.verdict === 'changed');
