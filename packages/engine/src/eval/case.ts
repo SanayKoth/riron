@@ -114,7 +114,7 @@ export function parseCaseId(id: string): { app: string; folder: string } | null 
 export function validateCase(input: unknown): EvalCase {
   if (!isPlainObject(input)) throw new CaseValidationError('case must be a JSON object');
   const label = typeof input.id === 'string' ? input.id : 'case';
-  checkKeys(input, ['id', 'app', 'type', 'description', 'expect', 'tags'], label);
+  checkKeys(input, ['id', 'app', 'type', 'description', 'expect', 'tags', 'dependencyChange'], label);
   const id = requireString(input, 'id', label);
   const parts = parseCaseId(id);
   if (parts === null) throw new CaseValidationError(`${label}: id must look like "<app>/bug-<name>" or "<app>/clean-<name>"`);
@@ -124,10 +124,15 @@ export function validateCase(input: unknown): EvalCase {
   if (type !== 'bug' && type !== 'clean') throw new CaseValidationError(`${label}: type must be "bug" or "clean"`);
   if (!parts.folder.startsWith(`${type}-`)) throw new CaseValidationError(`${label}: folder name must start with "${type}-"`);
   const description = requireString(input, 'description', label);
+  const dependencyChange = input.dependencyChange;
+  if (dependencyChange !== undefined && dependencyChange !== 'installed' && dependencyChange !== 'not-installed') {
+    throw new CaseValidationError(`${label}: dependencyChange must be "installed" or "not-installed"`);
+  }
+  const extra: Pick<EvalCase, 'dependencyChange'> = dependencyChange === undefined ? {} : { dependencyChange };
 
   const expectInput = input.expect;
   if (!isPlainObject(expectInput)) throw new CaseValidationError(`${label}: expect must be an object`);
-  checkKeys(expectInput, ['outcome', 'findings', 'alsoValid', 'signals'], `${label}.expect`);
+  checkKeys(expectInput, ['outcome', 'findings', 'alsoValid', 'signals', 'checks'], `${label}.expect`);
   const expect: CaseExpect = { outcome: 'no-finding' };
   if (expectInput.signals !== undefined) {
     const signals = expectInput.signals;
@@ -136,6 +141,16 @@ export function validateCase(input: unknown): EvalCase {
     }
     if (new Set(signals).size !== signals.length) throw new CaseValidationError(`${label}.expect.signals has a duplicate`);
     expect.signals = signals as SignalName[];
+  }
+
+  if (expectInput.checks !== undefined) {
+    const checks = expectInput.checks;
+    if (!isPlainObject(checks)) throw new CaseValidationError(`${label}.expect.checks must be an object`);
+    checkKeys(checks, ['status'], `${label}.expect.checks`);
+    if (checks.status !== 'ran' && checks.status !== 'could-not-verify' && checks.status !== 'skipped') {
+      throw new CaseValidationError(`${label}.expect.checks.status must be "ran", "could-not-verify" or "skipped"`);
+    }
+    expect.checks = { status: checks.status };
   }
 
   if (type === 'bug') {
@@ -147,10 +162,16 @@ export function validateCase(input: unknown): EvalCase {
       expect.alsoValid =
         expectInput.alsoValid === 'any' ? 'any' : validateFindingList(expectInput.alsoValid, `${label}.expect.alsoValid`);
     }
-    return { id, app, type, description, expect, tags: validateTags(input.tags, label) };
+    return { id, app, type, description, expect, tags: validateTags(input.tags, label), ...extra };
   }
 
-  if (expectInput.outcome !== 'no-finding') throw new CaseValidationError(`${label}: a clean case must have expect.outcome "no-finding"`);
+  if (expectInput.outcome !== 'no-finding' && expectInput.outcome !== 'could-not-verify') {
+    throw new CaseValidationError(`${label}: a clean case must have expect.outcome "no-finding" or "could-not-verify"`);
+  }
+  expect.outcome = expectInput.outcome;
+  if (expectInput.outcome === 'could-not-verify' && expect.checks === undefined) {
+    throw new CaseValidationError(`${label}: expect.outcome "could-not-verify" needs expect.checks (which status the fast checks must have)`);
+  }
   for (const key of ['findings', 'alsoValid'] as const) {
     const value = expectInput[key];
     if (value !== undefined && !(Array.isArray(value) && value.length === 0)) {
@@ -158,5 +179,5 @@ export function validateCase(input: unknown): EvalCase {
     }
   }
   if (input.tags !== undefined) throw new CaseValidationError(`${label}: a clean case must not have tags`);
-  return { id, app, type, description, expect };
+  return { id, app, type, description, expect, ...extra };
 }

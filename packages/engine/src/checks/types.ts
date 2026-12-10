@@ -187,6 +187,16 @@ export interface CheckReportEntry {
   firstErrorLine?: string;
 }
 
+export interface DependencyRecord {
+  changed: true;
+  verified: boolean;
+  manager: string;
+  reason?: string;
+  /** Package entries looked at, and the time it took (ms). */
+  entries?: number;
+  ms?: number;
+}
+
 export interface ChecksSection {
   /**
    * `ran`: checks were looked at. `skipped`: nothing was run (documentation-only change, or turned off).
@@ -196,6 +206,11 @@ export interface ChecksSection {
   reason?: string;
   checks: CheckReportEntry[];
   changed: { added: number; modified: number; deleted: number; files: string[] };
+  /**
+   * Present on a turn where the dependencies changed (Task 7d): whether the project's `node_modules`
+   * was verified to match the new lockfile, and why not when it was not.
+   */
+  dependencies?: DependencyRecord;
   /** Reference check results served from the cache, over all that were needed. */
   cache: { hits: number; needed: number; ratePercent: number | null };
   /** `latencyMs`: from the start of the whole job (the settle) to the end of the fast checks. */

@@ -109,8 +109,24 @@ export interface RunScore {
   stage?: Stage;
   /** Bugs only: a valid probe or start finding (not a check-regression), with or without the fast checks. */
   probeCaught?: boolean;
+  /** Differences from `expect.checks` / the outcome `could-not-verify` (empty or absent: as expected). */
+  expectationProblems?: string[];
   /** The signals the case expects, and which of them the report did not carry. */
   signals?: { expected: string[]; missing: string[] };
+}
+
+/** Where a run differs from what its case expects of the inspection status, the fast checks and the findings (cases that state `expect.checks` or the outcome `could-not-verify`). */
+export function expectationProblems(run: CaseRun, testCase: EvalCase): string[] {
+  const { outcome, checks } = testCase.expect;
+  if (outcome !== 'could-not-verify' && checks === undefined) return [];
+  const problems: string[] = [];
+  if (outcome === 'could-not-verify') {
+    if (run.status !== 'could-not-verify') problems.push(`expected the inspection to be could-not-verify, got ${run.status}`);
+    if (run.findings.length > 0) problems.push(`expected no findings, got ${run.findings.length}`);
+  }
+  // a run with the fast checks turned off (--no-checks) has no checks section: nothing to compare
+  if (checks !== undefined && run.checks !== undefined && run.checks.status !== checks.status) problems.push(`expected the fast checks to be ${checks.status}, got ${run.checks.status}`);
+  return problems;
 }
 
 export type Stage = 'probes' | 'checks' | 'both' | 'neither';
@@ -165,6 +181,7 @@ export function scoreRun(run: CaseRun, testCase: EvalCase): RunScore {
   }
   const expectedSignals = testCase.expect.signals ?? [];
   const carried = new Set(run.checks?.signals ?? []);
+  const problems = run.status === 'error' ? [] : expectationProblems(run, testCase);
   return {
     caseId: run.caseId,
     repeat: run.repeat,
@@ -179,6 +196,7 @@ export function scoreRun(run: CaseRun, testCase: EvalCase): RunScore {
     ...(stage === undefined ? {} : { stage }),
     ...(probeCaught === undefined ? {} : { probeCaught }),
     ...(run.reason === undefined ? {} : { reason: run.reason }),
+    ...(problems.length === 0 ? {} : { expectationProblems: problems }),
     ...(expectedSignals.length === 0
       ? {}
       : { signals: { expected: [...expectedSignals], missing: expectedSignals.filter((name) => !carried.has(name)) } }),
@@ -237,6 +255,13 @@ export interface ChecksScore {
   /** Expected signals found over expected signals. */
   signals: Ratio;
   missingSignals: { caseId: string; repeat: number; signal: string }[];
+  /**
+   * Runs whose inspection is could-not-verify while the fast checks ran (a dependency-change turn:
+   * the probe stage cannot run, the checks did). App behaviour was not checked. A bug run whose checks
+   * caught it has the inspection status `compared` (the probe stage is skipped after a check failure),
+   * so it is counted as `caught`, not here. Case ids, once per run.
+   */
+  checksOnlyVerifications: { count: number; caseIds: string[] };
 }
 
 export interface Score {
@@ -257,6 +282,8 @@ export interface Score {
   recallBy: Record<TagName, Record<string, Ratio>>;
   confirmed: { precision: string; falsePositivesPer100: string };
   inconsistent: InconsistentCase[];
+  /** Runs that differ from the `expect.checks` or `could-not-verify` outcome their case states. */
+  expectationMismatches: { caseId: string; repeat: number; problems: string[] }[];
   checks?: ChecksScore;
   runScores: RunScore[];
 }
@@ -312,6 +339,10 @@ export function scoreChecks(results: Pick<RunResults, 'runs'>, runScores: readon
     perCheck,
     signals: ratio(expectedSignals - missingSignals.length, expectedSignals),
     missingSignals,
+    checksOnlyVerifications: (() => {
+      const caseIds = withChecks.filter((run) => run.status === 'could-not-verify' && run.checks?.status === 'ran').map((run) => run.caseId);
+      return { count: caseIds.length, caseIds };
+    })(),
   };
 }
 
@@ -383,6 +414,9 @@ export function score(results: Pick<RunResults, 'runs' | 'corpusVersion'>, corpu
     recallBy,
     confirmed: { precision: CONFIRMED_NOT_AVAILABLE, falsePositivesPer100: CONFIRMED_NOT_AVAILABLE },
     inconsistent,
+    expectationMismatches: runScores
+      .filter((run) => (run.expectationProblems ?? []).length > 0)
+      .map((run) => ({ caseId: run.caseId, repeat: run.repeat, problems: run.expectationProblems as string[] })),
     ...(checks === undefined ? {} : { checks }),
     runScores,
   };
@@ -461,6 +495,11 @@ export function formatSummary(result: Score): string {
     out();
     out('inconsistent cases: none');
   }
+  if (result.expectationMismatches.length > 0) {
+    out();
+    out('expectation mismatches (the run differs from what the case says about the checks or the inspection):');
+    for (const item of result.expectationMismatches) out(`  ${item.caseId}${result.repeats > 1 ? ` #${item.repeat}` : ''}: ${item.problems.join('; ')}`);
+  }
   if (result.checks !== undefined) {
     const { checks } = result;
     out();
@@ -468,6 +507,8 @@ export function formatSummary(result: Score): string {
     const latency = checks.latencyMs;
     out(`fast-check latency (start of the inspection to the check result): ${latency === null ? 'n/a' : `median ${(latency.median / 1000).toFixed(1)} s, max ${(latency.max / 1000).toFixed(1)} s`} (beta target 90 s, launch target 60 s)`);
     out(formatRatio('reference check results served from the cache:', checks.cache));
+    const only = checks.checksOnlyVerifications;
+    out(`checks-only verifications (app behaviour not checked: dependencies changed; fast checks ran): ${only.count}${only.count === 0 ? '' : ` (${only.caseIds.join(', ')})`}`);
     out(formatRatio('expected test-weakening signals reported:', checks.signals));
     for (const missing of checks.missingSignals) out(`  missing signal "${missing.signal}": ${missing.caseId}${result.repeats > 1 ? ` #${missing.repeat}` : ''}`);
     out('recall by stage (a valid probe or start finding; a valid check-regression; on bug cases):');

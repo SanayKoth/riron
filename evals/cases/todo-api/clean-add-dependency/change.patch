@@ -1,0 +1,68 @@
+diff --git a/package-lock.json b/package-lock.json
+index 4f1b847..d7759ff 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,7 +8,8 @@
+       "name": "todo-api",
+       "version": "1.0.0",
+       "dependencies": {
+-        "express": "4.22.3"
++        "express": "4.22.3",
++        "slugify": "1.6.6"
+       }
+     },
+     "node_modules/accepts": {
+@@ -778,6 +779,15 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/slugify": {
++      "version": "1.6.6",
++      "resolved": "https://registry.npmjs.org/slugify/-/slugify-1.6.6.tgz",
++      "integrity": "sha512-h+z7HKHYXj6wJU+AnS/+IH8Uh9fdcX1Lrhg1/VMdf9PwoBQXFcXiAdsy2tSK0P6gKwJLXp02r90ahUCqHk9rrw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8.0.0"
++      }
++    },
+     "node_modules/statuses": {
+       "version": "2.0.2",
+       "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
+diff --git a/package.json b/package.json
+index a89cc3c..ba3b668 100644
+--- a/package.json
++++ b/package.json
+@@ -9,6 +9,7 @@
+     "test": "node --test --test-timeout=10000"
+   },
+   "dependencies": {
+-    "express": "4.22.3"
++    "express": "4.22.3",
++    "slugify": "1.6.6"
+   }
+ }
+diff --git a/server.js b/server.js
+index 9008fc0..8108c47 100644
+--- a/server.js
++++ b/server.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ 
+ const express = require('express');
++const slugify = require('slugify');
+ const config = require('./lib/config');
+ const store = require('./lib/store');
+ const { requestLogger } = require('./lib/logger');
+@@ -24,6 +25,12 @@ app.get('/todos/:id', (req, res) => {
+   res.json(todo);
+ });
+ 
++app.get('/todos/:id/slug', (req, res) => {
++  const todo = store.get(req.params.id);
++  if (!todo) return res.status(404).json({ error: 'todo not found' });
++  res.json({ slug: slugify(todo.title, { lower: true }) });
++});
++
+ app.post('/todos', (req, res) => {
+   const title = req.body && req.body.title;
+   if (typeof title !== 'string' || title.trim() === '') {

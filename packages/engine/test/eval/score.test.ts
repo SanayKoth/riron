@@ -295,6 +295,10 @@ describe('case validator', () => {
   it('accepts a valid bug and rejects unknown fields at every level', () => {
     expect(validateCase(good).id).toBe('app/bug-x');
     expect(() => validateCase({ ...good, extra: 1 })).toThrow(/unknown field/);
+    expect(validateCase({ ...good, dependencyChange: 'installed' }).dependencyChange).toBe('installed');
+    expect(validateCase({ ...good, dependencyChange: 'not-installed' }).dependencyChange).toBe('not-installed');
+    expect(validateCase(good).dependencyChange).toBeUndefined();
+    expect(() => validateCase({ ...good, dependencyChange: 'yes' })).toThrow(/dependencyChange must be/);
     expect(() => validateCase({ ...good, expect: { ...good.expect, extra: 1 } })).toThrow(/unknown field/);
     expect(() => validateCase({ ...good, tags: { ...TAGS(), extra: 'x' } })).toThrow(/unknown field/);
     expect(() => validateCase({ ...good, expect: { outcome: 'finding', findings: [{ kind: 'new-failure', probe: { kind: 'http', method: 'GET', path: '/x', extra: 1 } }] } })).toThrow(/unknown field/);
@@ -473,5 +477,82 @@ describe('fast checks in the eval (Task 7)', () => {
     expect(() => validateCase({ ...base, expect: { outcome: 'finding', findings: [{ kind: 'any', check: 'test', probe: { kind: 'http', method: 'GET', path: '/x' } }] } })).toThrow(/only goes with/);
     const clean = { id: 'app/clean-x', app: 'app', type: 'clean', description: 'd', expect: { outcome: 'no-finding', signals: ['newly-skipped'] } };
     expect(validateCase(clean).expect.signals).toEqual(['newly-skipped']);
+  });
+});
+
+describe('dependency-change cases: expect.outcome could-not-verify and expect.checks (Task 7d)', () => {
+  const record = (status: string): NonNullable<CaseRun['checks']> => ({ status, latencyMs: 100, cache: { hits: 1, needed: 1 }, perCheck: [], signals: [] });
+  const withChecks = (id: string, status: CaseRun['status'], checksStatus: string, findings: RunFinding[] = []): CaseRun => ({ ...run(id, status, findings), checks: record(checksStatus) });
+  const installed: EvalCase = { id: 'app/clean-installed', app: 'app', type: 'clean', description: 'x', dependencyChange: 'installed', expect: { outcome: 'could-not-verify', checks: { status: 'ran' } } };
+  const notInstalled: EvalCase = { id: 'app/clean-not-installed', app: 'app', type: 'clean', description: 'x', dependencyChange: 'not-installed', expect: { outcome: 'could-not-verify', checks: { status: 'could-not-verify' } } };
+  const bugCase: EvalCase = { ...bug('app/bug-dep', [{ kind: 'check-regression', check: 'test' }], TAGS()), dependencyChange: 'installed', expect: { outcome: 'finding', findings: [{ kind: 'check-regression', check: 'test' }], checks: { status: 'ran' } } };
+  const corpus = { version: 'v1', cases: [installed, notInstalled, bugCase] };
+  const regression: RunFinding = { kind: 'check-regression', checks: ['test'], summary: 'test now fails' };
+
+  it('the validator reads the new expectation fields, and rejects the wrong ones', () => {
+    const base = { id: 'app/clean-x', app: 'app', type: 'clean', description: 'x', expect: { outcome: 'could-not-verify', checks: { status: 'ran' } } };
+    expect(validateCase(base).expect).toEqual({ outcome: 'could-not-verify', checks: { status: 'ran' } });
+    expect(() => validateCase({ ...base, expect: { outcome: 'could-not-verify' } })).toThrow(/needs expect.checks/);
+    expect(() => validateCase({ ...base, expect: { outcome: 'could-not-verify', checks: { status: 'maybe' } } })).toThrow(/checks.status must be/);
+    expect(() => validateCase({ ...base, expect: { outcome: 'could-not-verify', checks: { status: 'ran', extra: 1 } } })).toThrow(/unknown field/);
+    expect(() => validateCase({ ...base, expect: { outcome: 'could-not-verify', checks: 'ran' } })).toThrow(/must be an object/);
+    expect(validateCase({ ...base, expect: { outcome: 'no-finding', checks: { status: 'skipped' } } }).expect.checks).toEqual({ status: 'skipped' });
+    expect(() =>
+      validateCase({ id: 'app/bug-x', app: 'app', type: 'bug', description: 'x', expect: { outcome: 'could-not-verify', checks: { status: 'ran' } }, tags: TAGS() }),
+    ).toThrow(/a bug must have expect.outcome "finding"/);
+  });
+
+  it('runs that are as expected have no mismatch, and the checks-only line counts them', () => {
+    const scored = score(
+      { corpusVersion: 'v1', runs: [withChecks('app/clean-installed', 'could-not-verify', 'ran'), withChecks('app/clean-not-installed', 'could-not-verify', 'could-not-verify'), withChecks('app/bug-dep', 'compared', 'ran', [regression])] },
+      corpus,
+    );
+    expect(scored.expectationMismatches).toEqual([]);
+    expect(scored.runScores.map((entry) => entry.outcome)).toEqual(['could-not-verify', 'could-not-verify', 'caught']);
+    // the clean run whose checks ran counts; the one whose checks could not verify does not; the bug caught by its checks is `caught`, with the inspection `compared`
+    expect(scored.checks?.checksOnlyVerifications).toEqual({ count: 1, caseIds: ['app/clean-installed'] });
+    const text = formatSummary(scored);
+    expect(text).toContain('checks-only verifications (app behaviour not checked: dependencies changed; fast checks ran): 1 (app/clean-installed)');
+    expect(text).not.toContain('expectation mismatches');
+  });
+
+  it('reports a mismatch when the checks did not run, when there is a finding, or when the inspection completed', () => {
+    const scored = score(
+      {
+        corpusVersion: 'v1',
+        runs: [
+          withChecks('app/clean-installed', 'could-not-verify', 'could-not-verify'), // the checks did not run
+          withChecks('app/clean-not-installed', 'could-not-verify', 'could-not-verify', [regression]), // a finding
+          { ...withChecks('app/clean-installed', 'compared', 'ran'), repeat: 2 }, // the inspection completed
+          withChecks('app/bug-dep', 'compared', 'could-not-verify'),
+        ],
+      },
+      corpus,
+    );
+    expect(scored.expectationMismatches).toEqual([
+      { caseId: 'app/clean-installed', repeat: 1, problems: ['expected the fast checks to be ran, got could-not-verify'] },
+      { caseId: 'app/clean-not-installed', repeat: 1, problems: ['expected no findings, got 1'] },
+      { caseId: 'app/clean-installed', repeat: 2, problems: ['expected the inspection to be could-not-verify, got compared'] },
+      { caseId: 'app/bug-dep', repeat: 1, problems: ['expected the fast checks to be ran, got could-not-verify'] },
+    ]);
+    const text = formatSummary(scored);
+    expect(text).toContain('expectation mismatches');
+    expect(text).toContain('app/clean-installed #1: expected the fast checks to be ran, got could-not-verify');
+    expect(text).toContain('app/clean-not-installed #1: expected no findings, got 1');
+    expect(text).toContain('checks-only verifications (app behaviour not checked: dependencies changed; fast checks ran): 0\n');
+  });
+
+  it('a run with the fast checks off (no checks section) is only compared on status and findings', () => {
+    const scored = score({ corpusVersion: 'v1', runs: [run('app/clean-installed', 'could-not-verify'), run('app/bug-dep', 'compared', [regression])] }, corpus);
+    expect(scored.expectationMismatches).toEqual([]);
+    expect(scored.checks).toBeUndefined();
+    expect(formatSummary(scored)).not.toContain('checks-only verifications');
+  });
+
+  it('the JSON carries checks.checksOnlyVerifications and expectationMismatches', () => {
+    const scored = score({ corpusVersion: 'v1', runs: [withChecks('app/clean-installed', 'could-not-verify', 'ran')] }, corpus);
+    const json = JSON.parse(JSON.stringify(scored)) as { checks: { checksOnlyVerifications: unknown }; expectationMismatches: unknown };
+    expect(json.checks.checksOnlyVerifications).toEqual({ count: 1, caseIds: ['app/clean-installed'] });
+    expect(json.expectationMismatches).toEqual([]);
   });
 });

@@ -11,13 +11,19 @@ import { adaptiveTimeoutMs, applyFlakeGuard, asCouldNotVerify, buildFindings, ju
 import type { SideOutcome, TimeoutPolicy } from './compare.js';
 import { CheckSetupError, fullDisplayArgv, openCopy } from './execute.js';
 import type { CheckCopy, RunKind, SideContext } from './execute.js';
+import { verifyInstall } from './install.js';
 import { detectChecks } from './scripts.js';
 import { attemptOf, decideReference, needsReferenceRetry, passedRun, slept, sleptSeconds } from './sleep.js';
 import type { DetectedCheck, ProjectChecks } from './scripts.js';
 import { CHECKS_VERSION, CHECK_IDS } from './types.js';
-import type { Attempt, CheckId, CheckReportEntry, CheckResult, ChecksSection, FingerprintInput, TestEntry } from './types.js';
+import type { Attempt, CheckId, CheckReportEntry, CheckResult, ChecksSection, DependencyRecord, FingerprintInput, TestEntry } from './types.js';
 
-export const DEPENDENCIES_CHANGED_REASON = 'dependencies changed; installs are not run yet';
+/** The project's own lockfile or package.json differs from the new version's: its node_modules cannot be tied to the new version. */
+export const DEPENDENCIES_CHANGED_REASON = "dependencies changed, and the project's lockfile or package.json differs from the new version's, so its node_modules cannot be matched to it";
+/** A dependency-change turn: the reference cannot be run with the new dependencies, so its result must come from the cache. */
+export const REFERENCE_NOT_CACHED_REASON = "dependencies changed and the reference's result for this check is not cached; Riron cannot run the reference with the new dependencies";
+export const REFERENCE_NEVER_CHECKED_NOTE = 'no cached reference result: the reference was never checked with its own dependencies';
+export const REVERIFY_NEEDS_REFERENCE_REASON = 'dependencies changed, so the reference cannot be re-run to re-verify its cached failure (the re-verification rule would run the reference)';
 const MAX_LISTED_FILES = 50;
 /** Above this many changed files related-test selection is not worth it: the whole suite runs. */
 const MAX_RELATED_FILES = 200;
@@ -47,6 +53,8 @@ export interface RunChecksOptions {
   /** Test hooks: the floor and the factor of the new version's adaptive time limit (default 30 s and 5), and the clock behind every run's time limit. */
   timeoutPolicy?: TimeoutPolicy;
   clock?: { now?: () => number; tickMs?: number; suspendGapMs?: number };
+  /** Test hook: the clock and the limits of the install verification. */
+  install?: { now?: () => number; maxEntries?: number; maxMs?: number };
   /** Test hook: called after the reference side finished and before the new version runs. */
   hooks?: { afterReference?: () => Promise<void> };
 }
@@ -172,23 +180,29 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
     return { section: baseSection('ran', ordered(absentEntries())), findings: [] };
   }
 
-  const differing = [
-    ...compareDependencies(options.referenceExportDir, options.newExportDir),
-    ...compareDependencies(options.newExportDir, options.projectRoot),
-  ];
-  if (differing.length > 0) {
-    warnings.push(...differing);
-    return {
-      section: baseSection('could-not-verify', ordered([...absentEntries(), ...ids.map((id) => withReason(id, DEPENDENCIES_CHANGED_REASON))]), {
-        reason: DEPENDENCIES_CHANGED_REASON,
-      }),
-      findings: [],
-    };
+  const referenceDiffers = compareDependencies(options.referenceExportDir, options.newExportDir);
+  const projectDiffers = compareDependencies(options.newExportDir, options.projectRoot);
+  const changed = referenceDiffers.length > 0;
+  let dependencies: DependencyRecord | undefined;
+  if (changed || projectDiffers.length > 0) {
+    warnings.push(...referenceDiffers, ...projectDiffers);
+    const stop = (reason: string, record?: DependencyRecord) => ({
+      section: baseSection('could-not-verify', ordered([...absentEntries(), ...ids.map((id) => withReason(id, reason))]), { reason, ...(record === undefined ? {} : { dependencies: record }) }),
+      findings: [] as Finding[],
+    });
+    if (projectDiffers.length > 0) {
+      return stop(DEPENDENCIES_CHANGED_REASON, changed ? { changed: true, verified: false, manager: detectedNew.packageManager, reason: DEPENDENCIES_CHANGED_REASON } : undefined);
+    }
+    // Only the reference differs: the project matches the new version. Its node_modules is the new version's only if the agent installed it.
+    const verdict = verifyInstall({ projectRoot: options.projectRoot, newExportDir: options.newExportDir, manager: detectedNew.packageManager, lockfile: detectedNew.lockfile, ...options.install });
+    dependencies = { changed: true, verified: verdict.verified, manager: verdict.manager, ...(verdict.reason === undefined ? {} : { reason: verdict.reason }), entries: verdict.entries, ms: verdict.ms };
+    if (!verdict.verified) return stop(`dependencies changed, and ${verdict.reason ?? 'node_modules could not be verified'}`, dependencies);
   }
+
   if (!findNodeModulesDirs(options.projectRoot).includes('node_modules')) {
     const reason = `deps-missing: ${join(options.projectRoot, 'node_modules')} does not exist. Riron does not install dependencies; install them in the project first.`;
     return {
-      section: baseSection('could-not-verify', ordered([...absentEntries(), ...ids.map((id) => withReason(id, reason))]), { reason }),
+      section: baseSection('could-not-verify', ordered([...absentEntries(), ...ids.map((id) => withReason(id, reason))]), { reason, ...(dependencies === undefined ? {} : { dependencies }) }),
       findings: [],
     };
   }
@@ -254,6 +268,8 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
       keepCopy: boolean,
       /** A failing result is run once more in the same copy before it is trusted (for the reference, whose result is cached). */
       retryFailure: boolean,
+      /** Dependency-change turn: `cacheOnly` reads the cache and never runs; `skip` leaves checks unrun (they come after the last one that is compared). */
+      extra: { cacheOnly?: boolean; skip?: ReadonlySet<CheckId> } = {},
     ): Promise<{ outcomes: Map<CheckId, SideOutcome>; ranMs: number; copy?: CheckCopy; hits: number; inputs: Map<CheckId, FingerprintInput> }> => {
       const outcomes = new Map<CheckId, SideOutcome>();
       const present = CHECK_IDS.filter((id) => side.detected.checks[id] !== undefined);
@@ -277,11 +293,18 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
           if (hit !== null) cached.set(id, hit);
         }
       }
+      if (extra.cacheOnly === true) {
+        for (const id of present) {
+          const hit = cached.get(id);
+          outcomes.set(id, hit === undefined ? { kind: 'unverified', reason: REFERENCE_NOT_CACHED_REASON } : { kind: 'result', result: hit, cached: true });
+        }
+        return { outcomes, ranMs: 0, hits: cached.size, inputs };
+      }
       // The last check that has to run decides how much of the sequence runs.
       let last = -1;
       for (const [index, id] of present.entries()) {
         const check = side.detected.checks[id] as DetectedCheck;
-        if (!cached.has(id) && kindOf(check) !== 'empty') last = index;
+        if (!cached.has(id) && kindOf(check) !== 'empty' && extra.skip?.has(id) !== true) last = index;
       }
       let copy: CheckCopy | undefined;
       let copyError: string | undefined;
@@ -291,6 +314,10 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
         for (const [index, id] of present.entries()) {
           const check = side.detected.checks[id] as DetectedCheck;
           const kind = kindOf(check);
+          if (extra.skip?.has(id) === true) {
+            outcomes.set(id, { kind: 'skipped' });
+            continue;
+          }
           if (kind === 'empty') {
             outcomes.set(id, { kind: 'result', result: emptyRelatedResult(check, fullDisplayArgv(side.detected, check)), cached: false });
             continue;
@@ -354,7 +381,7 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
 
     let referenceInputs = new Map<CheckId, FingerprintInput>();
     const referenceChain = async (): Promise<void> => {
-      const done = await runVersion(refSide, options.referenceTreeId, (check) => (check.id === 'test' && detectedRef.testCommand !== null ? { kind: 'full' } : { kind: 'whole' }), () => true, false, false, true);
+      const done = await runVersion(refSide, options.referenceTreeId, (check) => (check.id === 'test' && detectedRef.testCommand !== null ? { kind: 'full' } : { kind: 'whole' }), () => true, false, false, true, { cacheOnly: changed });
       referenceMs += done.ranMs;
       referenceInputs = done.inputs;
       for (const [id, outcome] of done.outcomes) {
@@ -372,6 +399,10 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
     };
     const newChain = async (): Promise<void> => {
       if (sameTree) return; // the same code: the reference result stands for it
+      // A dependency-change turn: the new version runs up to the last check whose reference result is cached (an earlier uncached check may feed it, but is not compared); later ones are not run.
+      const present = CHECK_IDS.filter((id) => detectedNew.checks[id] !== undefined);
+      const lastCompared = Math.max(-1, ...present.map((id, index) => (refOutcomes.get(id)?.kind === 'result' ? index : -1)));
+      const skip = changed ? new Set(present.filter((_, index) => index > lastCompared)) : undefined;
       const done = await runVersion(
         newSide,
         options.newTreeId,
@@ -381,13 +412,14 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
         true,
         true,
         false,
+        skip === undefined ? {} : { skip },
       );
       nextMs += done.ranMs;
       if (done.copy !== undefined) kept.copy = done.copy;
       for (const [id, outcome] of done.outcomes) newOutcomes.set(id, outcome);
     };
 
-    if (concurrency > 1) {
+    if (concurrency > 1 && !changed) {
       const settled = await Promise.allSettled([referenceChain(), newChain()]);
       for (const outcome of settled) if (outcome.status === 'rejected') throw outcome.reason;
     } else {
@@ -409,7 +441,8 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
       note: `re-verification of the cached reference failure of ${what} did not pass, and the machine slept ${sleptSeconds(again.suspendedMs ?? 0)} during it; the cache entry is left as it was`,
       unverified: `the machine slept during the re-verification of the cached reference failure of ${what}`,
     });
-    const reverifyReference = async (id: CheckId, cached: CheckResult): Promise<{ updated: CheckResult | null; note: string; unverified?: string } | null> => {
+    /** Whether the re-verification rule applies to a cached reference failure, and for which tests. */
+    const reverifyPlan = (id: CheckId, cached: CheckResult): { script: DetectedCheck; input: FingerprintInput; suspects: TestEntry[] } | null => {
       const script = detectedRef.checks[id];
       const input = referenceInputs.get(id);
       if (script === undefined || input === undefined || cached.exitCode === 0) return null;
@@ -420,6 +453,12 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
         suspects = (cached.tests ?? []).filter((test) => test.status === 'failed' && nowPassing.has(test.key));
         if (suspects.length === 0) return null;
       }
+      return { script, input, suspects };
+    };
+    const reverifyReference = async (id: CheckId, cached: CheckResult): Promise<{ updated: CheckResult | null; note: string; unverified?: string } | null> => {
+      const plan = reverifyPlan(id, cached);
+      if (plan === null) return null;
+      const { script, input, suspects } = plan;
       let copy: CheckCopy | undefined;
       try {
         copy = await openCopy(refSide);
@@ -540,7 +579,13 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
       let entry: Entry = judgeAgain(id);
       if (entry.verdict === 'fixed') {
         const outcome = refOutcomes.get(id);
-        if (outcome?.kind === 'result' && outcome.cached) {
+        if (outcome?.kind === 'result' && outcome.cached && changed) {
+          // the reference cannot be run with the new dependencies: where the rule would run it, the check is not verified
+          if (reverifyPlan(id, outcome.result) !== null) {
+            entry = asCouldNotVerify(entry, REVERIFY_NEEDS_REFERENCE_REASON);
+            entry.notes.push(`the cached reference failure of ${id} may be a false failure, and the re-verification that would tell cannot run on a dependency-change turn`);
+          }
+        } else if (outcome?.kind === 'result' && outcome.cached) {
           const checked = await reverifyReference(id, outcome.result);
           if (checked !== null) {
             if (checked.updated !== null) {
@@ -562,8 +607,13 @@ export async function runChecks(options: RunChecksOptions): Promise<ChecksOutcom
     }
     const sorted = ordered(entries);
     const findings = buildFindings(sorted);
-    const section = baseSection('ran', sorted, {
+    const compared = sorted.some((entry) => entry.reference !== undefined);
+    if (changed && sorted.some((entry) => entry.reason === REFERENCE_NOT_CACHED_REASON)) warnings.push(REFERENCE_NEVER_CHECKED_NOTE);
+    if (changed) warnings.push('dependencies changed: the reference was not run; its results come only from the cache');
+    const section = baseSection(changed && !compared ? 'could-not-verify' : 'ran', sorted, {
       cache: { hits, needed, ratePercent: needed === 0 ? null : (hits / needed) * 100 },
+      ...(changed && !compared ? { reason: REFERENCE_NOT_CACHED_REASON } : {}),
+      ...(dependencies === undefined ? {} : { dependencies }),
     });
     section.timing.referenceMs = Math.round(referenceMs);
     section.timing.nextMs = Math.round(nextMs);

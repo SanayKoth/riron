@@ -17,7 +17,7 @@ import type { Finding, Report, ReportStatus, Restart, RunName, RunObservations, 
 import { firstErrorLine, runIdentity, runProbes } from './run.js';
 import type { Binding, Observation, RunIdentity } from './run.js';
 
-export const DEPENDENCIES_CHANGED_REASON = 'dependencies changed; installs are not run yet';
+export const DEPENDENCIES_CHANGED_REASON = 'dependencies changed; probes need the reference app, which cannot start without its own dependencies (Riron runs no installs)';
 export const MAX_CONCURRENCY = 3;
 
 export interface DifferentialOptions {

@@ -35,6 +35,14 @@ export function formatChecks(section: ChecksSection): string[] {
     return lines;
   }
   if (section.status === 'could-not-verify') lines.push(`checks: could not verify: ${section.reason ?? 'unknown reason'}`);
+  const deps = section.dependencies;
+  if (deps !== undefined) {
+    lines.push(
+      deps.verified
+        ? `dependencies: changed; node_modules matches the new lockfile (${deps.manager}, ${deps.entries ?? 0} entries, ${deps.ms ?? 0} ms); reference results come only from the cache`
+        : `dependencies: changed; node_modules not verified (${deps.manager}): ${deps.reason ?? 'unknown reason'}`,
+    );
+  }
   const { changed } = section;
   lines.push(`changed files: ${changed.added} added, ${changed.modified} modified, ${changed.deleted} deleted`);
   for (const entry of section.checks) {

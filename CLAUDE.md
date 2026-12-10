@@ -18,3 +18,4 @@
 - Never claim more safety than is built. A git worktree or folder copy is not a sandbox.
 - Every feature ships with Vitest tests. Tests that need git create throwaway repos in temp directories.
 - No new dependencies without stating why. Never commit or push without the developer's approval.
+- Agents never run package-manager commands (npm, pnpm, yarn, bun installs) in the repository; only in throwaway temp folders, with absolute paths. (The repo's own pnpm install stays the developer's job.)

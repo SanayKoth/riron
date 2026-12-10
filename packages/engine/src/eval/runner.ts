@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,6 +147,9 @@ export function checksRecord(report: Pick<Report, 'checks' | 'probesSkipped'>): 
     ...(section.reason === undefined ? {} : { reason: section.reason }),
     latencyMs: section.timing.latencyMs ?? section.timing.totalMs,
     cache: { hits: section.cache.hits, needed: section.cache.needed },
+    ...(section.dependencies === undefined
+      ? {}
+      : { dependencies: { verified: section.dependencies.verified, manager: section.dependencies.manager, ...(section.dependencies.reason === undefined ? {} : { reason: section.dependencies.reason }) } }),
     perCheck: section.checks.map((entry) => ({
       id: entry.id,
       verdict: entry.verdict,
@@ -179,7 +182,27 @@ async function runOne(
     const home = join(tempDir, 'home');
     await mkdir(home, { mode: 0o700 });
     await prepareProject(appSource, nodeModules, projectRoot);
+    if (testCase.dependencyChange !== undefined && options.checks) {
+      // An earlier turn: the reference (the committed base app, with its own dependencies) was checked, so its results are cached.
+      await diffProject({
+        home,
+        projectRoot,
+        recipe: app.recipe,
+        checks: true,
+        checksOnly: true,
+        checkOptions: { cacheDir: options.checkCacheDir },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
+    }
     if (testCase.patchPath !== null) await runGit(['apply', testCase.patchPath], { cwd: projectRoot });
+    if (testCase.dependencyChange === 'installed') {
+      // What the agent did: an install of the new lockfile (npm ci --ignore-scripts; scripts never run), made in this case's own temp
+      // folder, never in the app or the user's project. The finished tree is moved, not cloned: a clone gives every folder a new
+      // mtime, and npm's hidden lockfile would then look older than the folders (it is the mtime rule Riron checks).
+      const installed = await ensureDeps({ app: app.name, appDir: projectRoot, home: join(tempDir, 'install') });
+      await rm(join(projectRoot, 'node_modules'), { recursive: true, force: true });
+      await rename(installed.nodeModules, join(projectRoot, 'node_modules'));
+    }
     setupMs = performance.now() - began;
 
     const diffStart = performance.now();

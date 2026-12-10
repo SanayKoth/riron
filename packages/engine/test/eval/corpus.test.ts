@@ -38,12 +38,31 @@ describe('the real corpus (evals/)', () => {
     }
   });
 
-  it.each(['todo-api', 'notes-app'])('%s has 10 bugs, 10 clean changes and clean-baseline', (app) => {
+  // Task 7d added three dependency-change cases: todo-api a clean one and a bug, notes-app a clean one.
+  it.each([
+    ['todo-api', 11, 11],
+    ['notes-app', 10, 11],
+  ])('%s has %i bugs, %i clean changes and clean-baseline', (app, bugs, clean) => {
     const cases = corpus.cases.filter((testCase) => testCase.app === app);
-    expect(cases.filter((testCase) => testCase.type === 'bug')).toHaveLength(10);
-    expect(cases.filter((testCase) => testCase.type === 'clean' && !testCase.id.endsWith(`/${BASELINE_FOLDER}`))).toHaveLength(10);
+    expect(cases.filter((testCase) => testCase.type === 'bug')).toHaveLength(bugs);
+    expect(cases.filter((testCase) => testCase.type === 'clean' && !testCase.id.endsWith(`/${BASELINE_FOLDER}`))).toHaveLength(clean);
     expect(cases.filter((testCase) => testCase.id === `${app}/${BASELINE_FOLDER}`)).toHaveLength(1);
-    expect(cases).toHaveLength(21);
+    expect(cases).toHaveLength(bugs + clean + 1);
+  });
+
+  it('the three dependency-change cases are declared, and only they', () => {
+    const declared = corpus.cases.filter((testCase) => testCase.dependencyChange !== undefined).map((testCase) => [testCase.id, testCase.dependencyChange]);
+    expect(declared).toEqual([
+      ['todo-api/bug-add-dependency-breaks-route', 'installed'],
+      ['todo-api/clean-add-dependency', 'installed'],
+      ['notes-app/clean-dependency-not-installed', 'not-installed'],
+    ]);
+    const stated = (id: string) => corpus.cases.find((testCase) => testCase.id === id)?.expect;
+    expect(stated('todo-api/clean-add-dependency')).toEqual({ outcome: 'could-not-verify', checks: { status: 'ran' } });
+    expect(stated('notes-app/clean-dependency-not-installed')).toEqual({ outcome: 'could-not-verify', checks: { status: 'could-not-verify' } });
+    expect(stated('todo-api/bug-add-dependency-breaks-route')?.checks).toEqual({ status: 'ran' });
+    const bug = corpus.cases.find((testCase) => testCase.id === 'todo-api/bug-add-dependency-breaks-route');
+    expect(bug?.expect.findings).toEqual([expect.objectContaining({ kind: 'check-regression', check: 'test' })]);
   });
 
   it('ts-utils has 7 bugs, 7 clean changes and clean-baseline', () => {
@@ -109,7 +128,13 @@ describe('the real corpus (evals/)', () => {
         expect((testCase.expect.findings ?? []).length, testCase.id).toBeGreaterThan(0);
       } else {
         expect(testCase.tags, testCase.id).toBeUndefined();
-        expect(testCase.expect.outcome).toBe('no-finding');
+        // a clean case is expected to have no finding; a dependency-change case may instead expect an inspection that is could-not-verify, with a stated status of the fast checks
+        if (testCase.expect.outcome === 'could-not-verify') {
+          expect(testCase.dependencyChange, testCase.id).toBeDefined();
+          expect(testCase.expect.checks, testCase.id).toBeDefined();
+        } else {
+          expect(testCase.expect.outcome).toBe('no-finding');
+        }
         expect(testCase.expect.findings ?? [], testCase.id).toEqual([]);
       }
     }
@@ -128,7 +153,7 @@ describe('the real corpus (evals/)', () => {
     }
   });
 
-  it('no patch touches the lockfile, files outside the app, or dependency fields; only clean-version-bump (version) and the test-script case (scripts) touch package.json', async () => {
+  it('no patch touches the lockfile, files outside the app, or dependency fields, except the three dependency-change cases (which add slugify); only clean-version-bump (version) and the test-script case (scripts) otherwise touch package.json', async () => {
     for (const testCase of corpus.cases) {
       if (testCase.patchPath === null) continue;
       const patch = readFileSync(testCase.patchPath, 'utf8');
@@ -136,10 +161,26 @@ describe('the real corpus (evals/)', () => {
       expect(paths.length, testCase.id).toBeGreaterThan(0);
       for (const path of paths) {
         expect(isInsideApp(path), `${testCase.id}: ${path}`).toBe(true);
-        expect(path, testCase.id).not.toBe('package-lock.json');
+        if (testCase.dependencyChange === undefined) expect(path, testCase.id).not.toBe('package-lock.json');
         expect(path, testCase.id).not.toMatch(/(^|\/)(node_modules|\.git)(\/|$)/);
       }
       const touchesPackageJson = paths.includes('package.json');
+      if (testCase.dependencyChange !== undefined) {
+        // the dependency-change cases change the lockfile and add exactly one dependency, slugify 1.6.6, to package.json
+        expect(paths, testCase.id).toEqual(expect.arrayContaining(['package.json', 'package-lock.json']));
+        const app = corpus.apps.find((entry) => entry.name === testCase.app);
+        const appDir = join(corpus.rootDir, app?.dir ?? '');
+        const dir = appCopy(appDir);
+        await runGit(['apply', testCase.patchPath], { cwd: dir });
+        const before = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
+        const after = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { dependencies: Record<string, string> };
+        expect(after.dependencies, testCase.id).toEqual({ ...before.dependencies, slugify: '1.6.6' });
+        expect({ ...after, dependencies: before.dependencies }, testCase.id).toEqual(before);
+        const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string; dependencies?: Record<string, string> }> };
+        expect(lock.packages['node_modules/slugify']?.version, testCase.id).toBe('1.6.6');
+        expect(lock.packages['']?.dependencies, testCase.id).toEqual(after.dependencies);
+        continue;
+      }
       const mayTouch = testCase.id === 'notes-app/clean-version-bump' || testCase.id === 'ts-utils/bug-test-script-skips-failing-test';
       expect(touchesPackageJson, testCase.id).toBe(mayTouch);
       if (touchesPackageJson) {

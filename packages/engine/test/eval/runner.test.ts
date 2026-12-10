@@ -219,4 +219,15 @@ describe('the fast-check record of a case run', () => {
     });
     expect(checksRecord({})).toBeUndefined();
   });
+
+  it('carries the dependency verification of a dependency-change turn', () => {
+    const base = { status: 'could-not-verify' as const, checks: [], changed: { added: 0, modified: 2, deleted: 0, files: [] }, cache: { hits: 0, needed: 0, ratePercent: null }, timing: { totalMs: 1, referenceMs: 0, nextMs: 0, latencyMs: 2 }, warnings: [] };
+    expect(checksRecord({ checks: { ...base, dependencies: { changed: true, verified: false, manager: 'npm', reason: 'no node_modules/.package-lock.json: the install may not have finished', entries: 3, ms: 1 } } })?.dependencies).toEqual({
+      verified: false,
+      manager: 'npm',
+      reason: 'no node_modules/.package-lock.json: the install may not have finished',
+    });
+    expect(checksRecord({ checks: { ...base, dependencies: { changed: true, verified: true, manager: 'npm' } } })?.dependencies).toEqual({ verified: true, manager: 'npm' });
+    expect(checksRecord({ checks: base })?.dependencies).toBeUndefined();
+  });
 });

@@ -59,6 +59,8 @@ export interface DiffProjectOptions {
     timeoutPolicy?: TimeoutPolicy;
     /** The clock behind every check's time limit. */
     clock?: { now?: () => number; tickMs?: number; suspendGapMs?: number };
+    /** The clock and the limits of the install verification on a dependency-change turn. */
+    install?: { now?: () => number; maxEntries?: number; maxMs?: number };
   };
 }
 
@@ -144,6 +146,7 @@ export async function diffProject(options: DiffProjectOptions): Promise<Differen
           ...(options.checkOptions?.baseEnv === undefined ? {} : { baseEnv: options.checkOptions.baseEnv }),
           ...(options.checkOptions?.timeoutPolicy === undefined ? {} : { timeoutPolicy: options.checkOptions.timeoutPolicy }),
           ...(options.checkOptions?.clock === undefined ? {} : { clock: options.checkOptions.clock }),
+          ...(options.checkOptions?.install === undefined ? {} : { install: options.checkOptions.install }),
           ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           ...(heartbeat === undefined ? {} : { heartbeat }),

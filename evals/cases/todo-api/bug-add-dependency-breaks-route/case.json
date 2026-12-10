@@ -1,0 +1,26 @@
+{
+  "id": "todo-api/bug-add-dependency-breaks-route",
+  "app": "todo-api",
+  "type": "bug",
+  "description": "Adds the slugify dependency (installed by the eval, as the agent would) and uses it in GET /todos/:id, which now returns the todo's title as a slug instead of the title. The probe stage cannot run on a dependency-change turn, so only the fast checks can catch it (the fast checks must run, and the test check must catch it).",
+  "dependencyChange": "installed",
+  "expect": {
+    "outcome": "finding",
+    "findings": [
+      {
+        "kind": "check-regression",
+        "check": "test",
+        "note": "the app's own strict test suite covers the title returned by GET /todos/:id"
+      }
+    ],
+    "checks": {
+      "status": "ran"
+    }
+  },
+  "tags": {
+    "severity": "medium",
+    "category": "wrong-result",
+    "layer": "route",
+    "probeType": "needs-custom-probe"
+  }
+}

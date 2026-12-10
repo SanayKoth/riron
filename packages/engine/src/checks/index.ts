@@ -4,10 +4,12 @@ export { DOCUMENTATION_ONLY_REASON, diffListings, isDocumentationOnly, listTree 
 export type { ChangedFiles, GitRunner, TreeListing } from './changed.js';
 export { ADAPTIVE_TIMEOUT_FACTOR, ADAPTIVE_TIMEOUT_FLOOR_MS, adaptiveTimeoutMs, buildFindings, judgeCheck } from './compare.js';
 export type { TimeoutPolicy } from './compare.js';
-export { DEPENDENCIES_CHANGED_REASON, runChecks, selectTestRun, skippedSection } from './run.js';
+export { DEPENDENCIES_CHANGED_REASON, REFERENCE_NOT_CACHED_REASON, runChecks, selectTestRun, skippedSection } from './run.js';
 export type { ChecksOutcome, RunChecksOptions } from './run.js';
 export { detectChecks, parseSimpleCommand } from './scripts.js';
 export type { ProjectChecks } from './scripts.js';
 export { CHECKS_VERSION, CHECK_IDS, CHECK_VERDICTS } from './types.js';
 export type { CheckId, CheckReportEntry, CheckResult, CheckSignal, CheckVerdict, ChecksSection } from './types.js';
 export { checkLine, exitCodeForChecks, formatChecks } from './format.js';
+export { MAX_ENTRIES, MAX_MS, NPM_PNPM_ONLY_REASON, TOO_MANY_REASON, verifyInstall } from './install.js';
+export type { InstallVerification } from './install.js';

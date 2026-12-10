@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import { activeLeaseHeartbeats } from '../../src/snapshot/index.js';
 import type { DiffProjectOptions } from '../../src/diff/index.js';
 import type { Recipe } from '../../src/run/index.js';
 import { formatChecks } from '../../src/checks/format.js';
+import { REFERENCE_NEVER_CHECKED_NOTE, REFERENCE_NOT_CACHED_REASON, REVERIFY_NEEDS_REFERENCE_REASON } from '../../src/checks/run.js';
 import { projectFolderName } from '../../src/watch/index.js';
 import { commitAll, git, makeTempDir, writeRepoFile } from '../helpers/git.js';
 import { listDirFull } from '../helpers/gitdir.js';
@@ -337,7 +338,8 @@ describe('triage, switches and dependencies', () => {
     writeRepoFile(project.repo, 'package.json', JSON.stringify({ name: 'check-fixture', version: '1.0.0', scripts: { build: 'node build.js', test: 'vitest run' }, devDependencies: { vitest: '1.0.0', left: '1.0.0' } }));
     const { report } = await check(project, home);
     expect(report.checks?.status).toBe('could-not-verify');
-    expect(report.checks?.reason).toBe('dependencies changed; installs are not run yet');
+    expect(report.checks?.reason).toBe('dependencies changed, and the new version has no package-lock.json or pnpm-lock.yaml, so node_modules cannot be compared with a lockfile');
+    expect(report.checks?.dependencies).toMatchObject({ changed: true, verified: false, manager: 'npm' });
     expect(report.checks?.checks.filter((item) => item.verdict === 'could-not-verify').map((item) => item.id)).toEqual(['build', 'typecheck', 'test']);
     expect(runnerCalls(project)).toEqual([]);
   }, 120_000);
@@ -654,4 +656,147 @@ describe('the machine sleeps during a check (Revision 3, B; simulated: the fake 
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(report.findings).toEqual([]);
   }, 180_000);
+});
+
+/** What an agent leaves after `npm install`: the lockfile, the package folders and the hidden lockfile (dated the way npm does: folders first). */
+function installNpm(repo: string, devDependencies: Record<string, string>): void {
+  const pkg = { name: 'check-fixture', version: '1.0.0', scripts: { build: 'node build.js', typecheck: 'node typecheck.js', test: 'vitest run' }, devDependencies };
+  writeRepoFile(repo, 'package.json', JSON.stringify(pkg));
+  const packages = Object.fromEntries(Object.entries(devDependencies).map(([name, version]) => [`node_modules/${name}`, { version, dev: true, resolved: `https://registry.example/${name}-${version}.tgz`, integrity: `sha512-${name}` }]));
+  const lock = { name: 'check-fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'check-fixture', version: '1.0.0', devDependencies }, ...packages } };
+  writeRepoFile(repo, 'package-lock.json', JSON.stringify(lock));
+  const now = Date.now() / 1000;
+  for (const [name, version] of Object.entries(devDependencies)) {
+    mkdirSync(join(repo, 'node_modules', name), { recursive: true });
+    writeFileSync(join(repo, 'node_modules', name, 'package.json'), JSON.stringify({ name, version }));
+    utimesSync(join(repo, 'node_modules', name), now - 100, now - 100);
+  }
+  writeFileSync(join(repo, 'node_modules', '.package-lock.json'), JSON.stringify({ ...lock, packages }));
+  utimesSync(join(repo, 'node_modules', '.package-lock.json'), now - 50, now - 50);
+}
+
+/** Runs the checks once on an ordinary change, so the reference tree's results are cached; then puts the change back. */
+async function warmCache(project: CheckProject, home: string): Promise<void> {
+  writeRepoFile(project.repo, 'src/a.js', 'module.exports = 11;\n');
+  await check(project, home);
+  writeRepoFile(project.repo, 'src/a.js', 'module.exports = 1;\n');
+}
+
+const NEW_DEPS = { vitest: '1.0.0', left: '1.0.0' };
+
+describe('dependency-change turns: the new version is checked against cached reference results (Task 7d)', () => {
+  it('npm, matching: the new version runs, a new test failure is a check-regression, and the reference is served from the cache', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home);
+    const before = runnerCalls(project).length;
+    installNpm(project.repo, NEW_DEPS);
+    writeRepoFile(project.repo, 'tests.json', JSON.stringify({ files: { 'a.test.js': [['a one', 'passed'], ['a two', 'failed']], 'b.test.js': [['b one', 'passed']], 'c.test.js': [['c one', 'passed']] }, related: { 'src/a.js': ['a.test.js'], 'src/b.js': ['b.test.js'] } }));
+    const { report } = await check(project, home);
+    expect(report.checks?.status).toBe('ran');
+    expect(report.checks?.dependencies).toMatchObject({ changed: true, verified: true, manager: 'npm' });
+    expect(report.checks?.dependencies?.reason).toBeUndefined();
+    expect(entry(report, 'test')).toMatchObject({ verdict: 'new-failure', reference: { cached: true }, scope: 'full' });
+    expect(report.findings).toHaveLength(1);
+    expect(report.findings[0]).toMatchObject({ kind: 'check-regression', evidence: { checks: ['test'], items: ['a.test.js::a two'] } });
+    // the new version's full run and its flake-guard re-run; the reference suite was not run again
+    expect(runnerCalls(project).slice(before).map((call) => call.includes('-t'))).toEqual([false, true]);
+    expect(report.checks?.timing.referenceMs).toBe(0);
+    expect(formatChecks(report.checks as NonNullable<typeof report.checks>)[0]).toContain('dependencies: changed; node_modules matches the new lockfile (npm,');
+  }, 120_000);
+
+  it('the probe stage stays could-not-verify on a dependency-change turn, with the reason that the reference app cannot start', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home);
+    installNpm(project.repo, NEW_DEPS);
+    const { report } = await diffProject({ home, projectRoot: project.repo, recipe: placeholder, checkOptions: { baseEnv } });
+    expect(report.checks?.status).toBe('ran');
+    expect(report.checks?.dependencies?.verified).toBe(true);
+    expect(entry(report, 'test')?.verdict).toBe('same-pass');
+    expect(report.status).toBe('could-not-verify');
+    expect(report.reason).toBe('dependencies changed; probes need the reference app, which cannot start without its own dependencies (Riron runs no installs)');
+    expect(report.runs).toEqual([]);
+    expect(report.findings).toEqual([]);
+  }, 120_000);
+
+  it('no cached reference result: every check is could-not-verify with the "not cached" reason, and nothing is run on either side', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    installNpm(project.repo, NEW_DEPS);
+    const { report } = await check(project, home);
+    expect(report.checks?.status).toBe('could-not-verify');
+    expect(report.checks?.reason).toBe(REFERENCE_NOT_CACHED_REASON);
+    expect(REFERENCE_NOT_CACHED_REASON).toBe("dependencies changed and the reference's result for this check is not cached; Riron cannot run the reference with the new dependencies");
+    expect(report.checks?.checks.filter((item) => item.verdict !== 'absent').map((item) => [item.id, item.verdict, item.reason])).toEqual([
+      ['build', 'could-not-verify', REFERENCE_NOT_CACHED_REASON],
+      ['typecheck', 'could-not-verify', REFERENCE_NOT_CACHED_REASON],
+      ['test', 'could-not-verify', REFERENCE_NOT_CACHED_REASON],
+    ]);
+    expect(report.checks?.warnings).toContain(REFERENCE_NEVER_CHECKED_NOTE);
+    expect(report.checks?.dependencies).toMatchObject({ verified: true });
+    expect(runnerCalls(project)).toEqual([]); // a fake runner that records every call: none
+    expect(report.findings).toEqual([]);
+  }, 120_000);
+
+  it('partly cached: typecheck (cached) runs on the new version and is compared; test (not cached) is could-not-verify and is not run', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home);
+    const cacheDir = join(home, CHECKS_DIR, projectFolderName(resolve(project.repo)));
+    const referenceTree = git(project.repo, ['rev-parse', 'HEAD^{tree}']).stdout.trim();
+    for (const name of readdirSync(join(cacheDir, referenceTree)).filter((file) => file.startsWith('test-'))) rmSync(join(cacheDir, referenceTree, name));
+    const before = runnerCalls(project).length;
+    installNpm(project.repo, NEW_DEPS);
+    writeRepoFile(project.repo, 'diagnostics.txt', "src/a.js(3,4): error TS2339: Property 'x' does not exist.\n");
+    const { report } = await check(project, home);
+    expect(report.checks?.status).toBe('ran');
+    expect(entry(report, 'build')).toMatchObject({ verdict: 'same-pass', reference: { cached: true } });
+    expect(entry(report, 'typecheck')).toMatchObject({ verdict: 'new-failure', reference: { cached: true } });
+    expect(entry(report, 'test')).toMatchObject({ verdict: 'could-not-verify', reason: REFERENCE_NOT_CACHED_REASON });
+    expect(report.findings.map((finding) => finding.evidence.checks)).toEqual([['typecheck']]);
+    expect(runnerCalls(project).length).toBe(before); // the test runner was never called: not on the reference, and not on the new version
+    expect(report.checks?.warnings).toContain(REFERENCE_NEVER_CHECKED_NOTE);
+  }, 120_000);
+
+  it('a rule that would run the reference: a cached reference failure the new version fixes is could-not-verify, and the reference is not re-run', async () => {
+    const project = makeCheckProject({ tests: { 'a.test.js': [['a one', 'passed'], ['a two', 'failed']], 'b.test.js': [['b one', 'passed']] }, related: { 'src/a.js': ['a.test.js'] } });
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home); // the reference fails 'a two' (twice: the retry), and that is cached
+    const before = runnerCalls(project).length;
+    installNpm(project.repo, NEW_DEPS);
+    writeRepoFile(project.repo, 'tests.json', JSON.stringify({ files: { 'a.test.js': [['a one', 'passed'], ['a two', 'passed']], 'b.test.js': [['b one', 'passed']] }, related: { 'src/a.js': ['a.test.js'] } }));
+    const { report } = await check(project, home);
+    expect(entry(report, 'test')).toMatchObject({ verdict: 'could-not-verify', reason: REVERIFY_NEEDS_REFERENCE_REASON, reference: { cached: true } });
+    expect(entry(report, 'test')?.notes.join('\n')).toContain('cannot run on a dependency-change turn');
+    expect(report.findings).toEqual([]);
+    expect(runnerCalls(project).slice(before)).toHaveLength(1); // only the new version's full run; no re-verification (-t) on the reference
+    expect(runnerCalls(project).slice(before)[0]).not.toContain('-t');
+  }, 120_000);
+
+  it('an install that did not finish is could-not-verify, with the reason, and nothing is run', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home);
+    const before = runnerCalls(project).length;
+    installNpm(project.repo, NEW_DEPS);
+    rmSync(join(project.repo, 'node_modules', '.package-lock.json'));
+    const { report } = await check(project, home);
+    expect(report.checks?.status).toBe('could-not-verify');
+    expect(report.checks?.dependencies).toMatchObject({ changed: true, verified: false, manager: 'npm', reason: 'no node_modules/.package-lock.json: the install may not have finished' });
+    expect(report.checks?.reason).toBe('dependencies changed, and no node_modules/.package-lock.json: the install may not have finished');
+    expect(runnerCalls(project).length).toBe(before);
+    expect(formatChecks(report.checks as NonNullable<typeof report.checks>)).toContain('dependencies: changed; node_modules not verified (npm): no node_modules/.package-lock.json: the install may not have finished');
+  }, 120_000);
+
+  it('a yarn lockfile is could-not-verify with the npm-and-pnpm-only reason', async () => {
+    const project = makeCheckProject();
+    const home = makeTempDir('riron-home-');
+    await warmCache(project, home);
+    writeRepoFile(project.repo, 'yarn.lock', '# yarn lockfile v1\n');
+    writeRepoFile(project.repo, 'package.json', JSON.stringify({ name: 'check-fixture', version: '1.0.0', scripts: { build: 'node build.js', typecheck: 'node typecheck.js', test: 'vitest run' }, devDependencies: NEW_DEPS }));
+    const { report } = await check(project, home);
+    expect(report.checks?.status).toBe('could-not-verify');
+    expect(report.checks?.dependencies).toMatchObject({ verified: false, manager: 'yarn', reason: 'dependency changes are verified for npm and pnpm only' });
+  }, 120_000);
 });

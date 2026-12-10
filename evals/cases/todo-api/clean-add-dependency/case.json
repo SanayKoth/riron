@@ -1,0 +1,13 @@
+{
+  "id": "todo-api/clean-add-dependency",
+  "app": "todo-api",
+  "type": "clean",
+  "description": "Adds the slugify dependency (package.json and package-lock.json) and a new route GET /todos/:id/slug that uses it. The eval then installs the new lockfile, as the agent would (npm ci --ignore-scripts, in a folder of the case's own temp directory). Expected: the inspection stays could-not-verify (the probe stage cannot run on a dependency-change turn, so app behaviour is not checked), but the fast checks ran against the cached reference results, with no finding.",
+  "dependencyChange": "installed",
+  "expect": {
+    "outcome": "could-not-verify",
+    "checks": {
+      "status": "ran"
+    }
+  }
+}

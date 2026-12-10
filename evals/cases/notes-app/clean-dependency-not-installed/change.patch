@@ -1,0 +1,43 @@
+diff --git a/package-lock.json b/package-lock.json
+index 51f225a..6d72f40 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -8,7 +8,8 @@
+       "name": "notes-app",
+       "version": "1.0.0",
+       "dependencies": {
+-        "fastify": "5.12.8"
++        "fastify": "5.12.8",
++        "slugify": "1.6.6"
+       },
+       "bin": {
+         "notes": "bin/notes.js"
+@@ -599,6 +600,15 @@
+       "integrity": "sha512-bDO7NdAkLprNt3BNl3LAh0oVnOS5+WspzxOxiboo7vRIyTqj2pvFmNWYEFynSGQgpJ+7yG/9nc/aSG20UDBUpg==",
+       "license": "MIT"
+     },
++    "node_modules/slugify": {
++      "version": "1.6.6",
++      "resolved": "https://registry.npmjs.org/slugify/-/slugify-1.6.6.tgz",
++      "integrity": "sha512-h+z7HKHYXj6wJU+AnS/+IH8Uh9fdcX1Lrhg1/VMdf9PwoBQXFcXiAdsy2tSK0P6gKwJLXp02r90ahUCqHk9rrw==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=8.0.0"
++      }
++    },
+     "node_modules/sonic-boom": {
+       "version": "4.2.1",
+       "resolved": "https://registry.npmjs.org/sonic-boom/-/sonic-boom-4.2.1.tgz",
+diff --git a/package.json b/package.json
+index 43db553..b982967 100644
+--- a/package.json
++++ b/package.json
+@@ -13,6 +13,7 @@
+     "test": "node --test --test-timeout=10000"
+   },
+   "dependencies": {
+-    "fastify": "5.12.8"
++    "fastify": "5.12.8",
++    "slugify": "1.6.6"
+   }
+ }

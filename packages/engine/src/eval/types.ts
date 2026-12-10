@@ -52,7 +52,13 @@ export interface ExpectedFinding {
 }
 
 export interface CaseExpect {
-  outcome: 'finding' | 'no-finding';
+  /**
+   * `could-not-verify` (clean cases only, with `checks`): the inspection as a whole is could-not-verify,
+   * for example a dependency-change turn, where the probe stage cannot run but the fast checks can.
+   */
+  outcome: 'finding' | 'no-finding' | 'could-not-verify';
+  /** The status the report's `checks` section must have (Task 7d), for example `ran`. A mismatch is reported by the scorer. */
+  checks?: { status: 'ran' | 'could-not-verify' | 'skipped' };
   /** Bugs only, at least one. The entries are alternatives. */
   findings?: ExpectedFinding[];
   /** Bugs only: other findings that are also correct, or `"any"`. */
@@ -70,6 +76,13 @@ export interface EvalCase {
   expect: CaseExpect;
   /** Bugs only. */
   tags?: CaseTags;
+  /**
+   * Task 7d: the patch changes the dependencies (package.json and the lockfile). `installed`: the eval
+   * then does what an agent does, an install (`npm ci --ignore-scripts`, into an eval-owned folder);
+   * `not-installed`: it does not. Either way the reference's results are cached first, as an earlier
+   * turn would have done.
+   */
+  dependencyChange?: 'installed' | 'not-installed';
 }
 
 export interface CorpusApp {
@@ -157,6 +170,8 @@ export interface RunChecks {
   /** Signal kinds the report carries. */
   signals: string[];
   probesSkipped?: string;
+  /** A dependency-change turn: whether node_modules was verified to match the new lockfile. */
+  dependencies?: { verified: boolean; manager: string; reason?: string };
 }
 
 /** The findings the probe stage alone gives for a case whose probes were skipped by a fast-check failure (a shadow run, eval only). */

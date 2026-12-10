@@ -211,7 +211,7 @@ const USERS =`,
     const { report } = await diff(repo, home);
 
     expect(report.status).toBe('could-not-verify');
-    expect(report.reason).toBe('dependencies changed; installs are not run yet');
+    expect(report.reason).toBe('dependencies changed; probes need the reference app, which cannot start without its own dependencies (Riron runs no installs)');
     expect(report.warnings.join('\n')).toContain('package.json dependencies');
     expect(report.findings).toEqual([]);
     expect(report.results).toEqual([]);

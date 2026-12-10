@@ -1,0 +1,13 @@
+{
+  "id": "notes-app/clean-dependency-not-installed",
+  "app": "notes-app",
+  "type": "clean",
+  "description": "Adds the slugify dependency to package.json and package-lock.json, but the install was never run, so node_modules still holds the old tree. Expected: the inspection and the fast checks are both could-not-verify (node_modules does not match the new lockfile), and never a finding.",
+  "dependencyChange": "not-installed",
+  "expect": {
+    "outcome": "could-not-verify",
+    "checks": {
+      "status": "could-not-verify"
+    }
+  }
+}
